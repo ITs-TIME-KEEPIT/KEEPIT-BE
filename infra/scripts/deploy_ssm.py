@@ -117,10 +117,12 @@ def main() -> None:
     compose = base64.b64encode((repo / "docker-compose.dev.yml").read_bytes()).decode()
     # MySQL 최초 초기화 때 실행할 저장소의 스크립트를 이름과 함께 전달한다.
     init_scripts = {
-        path.name: base64.b64encode(path.read_bytes()).decode()
+        # Windows 작업 트리에서 실행해도 CRLF가 셸 스크립트를 깨뜨리지 않도록 LF로 맞춘다.
+        path.name: base64.b64encode(path.read_bytes().replace(b"\r\n", b"\n")).decode()
         for path in sorted((repo / "infra/mysql-initdb").glob("*.sh"))
     }
-    if not all(re.fullmatch(r"[0-9]{2}-[a-z0-9-]+\.sh", name) for name in init_scripts):
+    # 저장소 스크립트는 00(가장 먼저)과 99(가장 마지막)만 쓴다. 운영자 덤프는 그 사이 번호를 쓴다.
+    if not all(re.fullmatch(r"(00|99)-[a-z0-9-]+\.sh", name) for name in init_scripts):
         raise RuntimeError("Unexpected MySQL init script name")
     registry = args.image.split("/", 1)[0]
     commands = [
@@ -148,11 +150,22 @@ if mountpoint -q "$mysql_mount"; then
     exit 1
   fi
 else
-  # 파일 시스템 서명이 전혀 없을 때(blkid 종료 코드 2)만 포맷한다.
+  # blkid는 읽기 오류일 때도 "서명 없음"(종료 코드 2)을 낼 수 있으므로, 앞쪽 16 MiB를 직접 읽어
+  # 전부 0인 새 볼륨임을 확인한 경우에만 포맷한다. 읽기 오류나 알 수 없는 내용이면 배포를 중단한다.
   probe=0
   blkid -p "$mysql_dev" >/dev/null 2>&1 || probe=$?
   if (( probe == 2 )); then
-    mkfs.ext4 -q -L keepit-mysql "$mysql_dev"
+    zero=0
+    cmp -s -n $((16 * 1024 * 1024)) "$mysql_dev" /dev/zero || zero=$?
+    if (( zero == 0 )); then
+      mkfs.ext4 -q -L keepit-mysql "$mysql_dev"
+    elif (( zero == 1 )); then
+      echo "MySQL data volume has data but no recognizable file system; not formatting." >&2
+      exit 1
+    else
+      echo "Could not read the MySQL data volume; not formatting." >&2
+      exit 1
+    fi
   elif (( probe != 0 )); then
     echo "Could not inspect the MySQL data volume." >&2
     exit 1
@@ -179,6 +192,16 @@ install -d -m 0700 -o 999 -g 999 /opt/keepit/initdb''',
             f"printf '%s' '{script}' | base64 -d > /opt/keepit/initdb/{name}"
             for name, script in init_scripts.items()
         ],
+        # entrypoint는 이름순으로 실행하므로, 운영자가 넣은 파일은 01~98로 시작하는 .sql만 허용해 완료 표식(99)이 항상 마지막에 오게 한다.
+        "managed_init='" + "|".join(init_scripts) + "'",
+        r'''for f in /opt/keepit/initdb/*; do
+  name=${f##*/}
+  [[ "|$managed_init|" == *"|$name|"* ]] && continue
+  if [[ ! "$name" =~ ^(0[1-9]|[1-8][0-9]|9[0-8])-[A-Za-z0-9._-]+\.sql$ ]]; then
+    echo "Unexpected MySQL init file: $name (use 01-98 prefixed .sql names only)." >&2
+    exit 1
+  fi
+done''',
         "chmod 0600 /opt/keepit/initdb/*",
         "chown -R 999:999 /opt/keepit/initdb",
         f"printf '%s' '{compose}' | base64 -d > /opt/keepit/docker-compose.dev.yml",
