@@ -71,6 +71,8 @@ check(dlm["policy_details"][0]["schedule"][0]["retain_rule"][0]["count"] == 7, "
 # 외부에는 개발 HTTP 포트만 열고 MySQL 포트는 열지 않는다.
 ingress = [item for item in resources.values() if item["type"] == "aws_vpc_security_group_ingress_rule"]
 check({item["values"]["from_port"] for item in ingress} == {80, 8080} and len(ingress) == 2, "Expected only dev HTTP on ports 80 and 8080")
+# 시작 포트만 보면 80-3306 같은 범위 규칙도 통과하므로, 단일 TCP 포트 규칙인지 함께 확인한다.
+check(all(item["values"]["ip_protocol"] == "tcp" and item["values"]["from_port"] == item["values"]["to_port"] for item in ingress), "Ingress rules must be single TCP ports")
 
 # S3 비공개·버전 관리·삭제 보호를 확인한다.
 public_access = value("aws_s3_bucket_public_access_block.files")
