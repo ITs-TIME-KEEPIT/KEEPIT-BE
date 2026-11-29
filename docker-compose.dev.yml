@@ -6,11 +6,12 @@ services:
     container_name: keepit-mysql
     restart: always
     env_file:
-      # 배포 스크립트가 앱 .env의 DB_USERNAME·DB_PASSWORD를 MYSQL_USER·MYSQL_PASSWORD로 옮겨 만든다.
+      # 배포 스크립트가 앱 .env의 DB_USERNAME·DB_PASSWORD를 KEEPIT_DB_USERNAME·KEEPIT_DB_PASSWORD로 옮겨 만든다.
+      # 공식 MYSQL_USER·MYSQL_PASSWORD는 비밀번호를 이스케이프하지 않아 쓰지 않고, infra/mysql-initdb/00-keepit-app-user.sh가 계정을 만든다.
       - ${KEEPIT_DB_ENV_FILE:-.mysql.env}
     environment:
       MYSQL_DATABASE: keepit
-      # root 비밀번호는 최초 초기화 때 무작위로 만들고, 앱은 MYSQL_USER 계정만 사용한다.
+      # root 비밀번호는 최초 초기화 때 무작위로 만들고, 앱은 KEEPIT_DB_USERNAME 계정만 사용한다.
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
       TZ: Asia/Seoul
     command:
@@ -27,7 +28,8 @@ services:
         target: /var/lib/mysql
         bind:
           create_host_path: false
-      # 데이터 디렉터리가 비어 있는 최초 실행 때만 이 폴더의 *.sql을 keepit DB에 적재한다(RDS 덤프 이관용).
+      # 데이터 디렉터리가 비어 있는 최초 실행 때만 이 폴더의 스크립트를 이름순으로 실행한다.
+      # 00 앱 계정 생성 → 10-*.sql RDS 덤프 적재(있을 때) → 99 완료 표식 기록.
       - type: bind
         source: /opt/keepit/initdb
         target: /docker-entrypoint-initdb.d
@@ -35,12 +37,14 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      # 초기화 중 임시 서버는 TCP를 열지 않으므로, TCP ping 성공은 초기화가 끝났다는 뜻이다.
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      # 초기 스크립트가 모두 성공해 완료 표식이 있고, 실제 서버가 TCP 연결을 받을 때만 healthy로 본다.
+      # 초기화가 중간에 끊긴 데이터 디렉터리는 표식이 없어 계속 unhealthy로 남고 앱도 시작하지 않는다.
+      test: ["CMD-SHELL", "test -f /var/lib/mysql/.keepit-init-complete && mysqladmin ping -h 127.0.0.1 --silent"]
       interval: 5s
       timeout: 5s
       retries: 10
-      start_period: 60s
+      # 최초 초기화·덤프 적재 시간의 상한이다. 이 기간 안에 한 번이라도 성공하면 바로 healthy가 되므로 평소 기동은 늦어지지 않는다.
+      start_period: 300s
 
   app:
     image: ${DOCKER_IMAGE}

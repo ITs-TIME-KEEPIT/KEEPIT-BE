@@ -115,6 +115,13 @@ def main() -> None:
 
     repo = Path(__file__).resolve().parents[2]
     compose = base64.b64encode((repo / "docker-compose.dev.yml").read_bytes()).decode()
+    # MySQL 최초 초기화 때 실행할 저장소의 스크립트를 이름과 함께 전달한다.
+    init_scripts = {
+        path.name: base64.b64encode(path.read_bytes()).decode()
+        for path in sorted((repo / "infra/mysql-initdb").glob("*.sh"))
+    }
+    if not all(re.fullmatch(r"[0-9]{2}-[a-z0-9-]+\.sh", name) for name in init_scripts):
+        raise RuntimeError("Unexpected MySQL init script name")
     registry = args.image.split("/", 1)[0]
     commands = [
         "#!/bin/bash",
@@ -141,6 +148,7 @@ if mountpoint -q "$mysql_mount"; then
     exit 1
   fi
 else
+  # 파일 시스템 서명이 전혀 없을 때(blkid 종료 코드 2)만 포맷한다.
   probe=0
   blkid -p "$mysql_dev" >/dev/null 2>&1 || probe=$?
   if (( probe == 2 )); then
@@ -149,17 +157,30 @@ else
     echo "Could not inspect the MySQL data volume." >&2
     exit 1
   fi
-  uuid=$(blkid -s UUID -o value "$mysql_dev")
-  if ! grep -q "^UUID=$uuid " /etc/fstab; then
-    echo "UUID=$uuid $mysql_mount ext4 defaults,nofail 0 2" >> /etc/fstab
-  fi
+fi
+# 재부팅 때 Docker가 MySQL 컨테이너를 복원하기 전에 볼륨이 마운트되도록 docker.service보다 먼저 마운트한다.
+# nofail이라 볼륨이 없어도 부팅과 Docker는 계속되고, MySQL만 바인드 경로가 없어 시작하지 않는다.
+uuid=$(blkid -s UUID -o value "$mysql_dev")
+fstab_line="UUID=$uuid $mysql_mount ext4 defaults,nofail,x-systemd.before=docker.service 0 2"
+if ! grep -qxF "$fstab_line" /etc/fstab; then
+  sed -i "\|^UUID=$uuid |d" /etc/fstab
+  echo "$fstab_line" >> /etc/fstab
+  systemctl daemon-reload
+fi
+if ! mountpoint -q "$mysql_mount"; then
   mount "$mysql_mount"
 fi
 mountpoint -q "$mysql_mount"
 install -d -m 0750 "$mysql_mount/data"
-# MySQL 이미지는 초기 SQL을 mysql 사용자(uid 999)로 읽으므로 적재 폴더 소유자를 맞춘다.
-install -d -m 0700 -o 999 -g 999 /opt/keepit/initdb
-chown -R 999:999 /opt/keepit/initdb''',
+# MySQL 이미지는 초기 스크립트를 mysql 사용자(uid 999)로 읽으므로 적재 폴더 소유자를 맞춘다.
+install -d -m 0700 -o 999 -g 999 /opt/keepit/initdb''',
+        # 계정 생성·완료 표식 스크립트를 매 배포마다 저장소 버전으로 맞춘다. 실제 실행은 데이터 디렉터리가 빈 최초 1회뿐이다.
+        *[
+            f"printf '%s' '{script}' | base64 -d > /opt/keepit/initdb/{name}"
+            for name, script in init_scripts.items()
+        ],
+        "chmod 0600 /opt/keepit/initdb/*",
+        "chown -R 999:999 /opt/keepit/initdb",
         f"printf '%s' '{compose}' | base64 -d > /opt/keepit/docker-compose.dev.yml",
         f"printf '%s\\n' 'DOCKER_IMAGE={args.image}' > /opt/keepit/.image.env",
         # EC2 역할로 복호화하고 기존 .env를 보존한 상태에서 Compose 설정을 검사한다.
@@ -173,7 +194,7 @@ chown -R 999:999 /opt/keepit/initdb''',
         '| base64 -d > "$dotenv_tmp"',
         'test -s "$dotenv_tmp"',
         # MySQL 컨테이너에는 앱 비밀값 전체가 아니라 DB 계정 두 항목만 이름을 바꿔 전달한다.
-        "sed -n -e 's/^DB_USERNAME=/MYSQL_USER=/p' -e 's/^DB_PASSWORD=/MYSQL_PASSWORD=/p' "
+        "sed -n -e 's/^DB_USERNAME=/KEEPIT_DB_USERNAME=/p' -e 's/^DB_PASSWORD=/KEEPIT_DB_PASSWORD=/p' "
         '"$dotenv_tmp" > "$mysql_env_tmp"',
         'test "$(wc -l < "$mysql_env_tmp")" -eq 2',
         'if ! KEEPIT_APP_ENV_FILE="$dotenv_tmp" KEEPIT_DB_ENV_FILE="$mysql_env_tmp" '
