@@ -199,18 +199,20 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
 
    **초기화가 중간에 실패하면** 데이터 디렉터리에 시스템 테이블은 남지만 완료 표식은 없습니다. 공식 이미지는 다음 시작 때 초기화를 건너뛰므로, MySQL은 떠도 healthcheck가 계속 실패하고 앱은 시작하지 않습니다. 원인을 고친 뒤 아래처럼 데이터 디렉터리를 비우고 다시 배포합니다. **완료 표식이 있는 정상 DB에는 실행하지 않습니다.**
 
-   먼저 MySQL과 앱을 멈추고, 아래 스크립트를 **root 권한으로 한 번에** 실행합니다. 볼륨이 마운트되지 않았거나, 완료 표식이 있거나, MySQL 데이터 디렉터리로 보이지 않거나, 확인 중 오류가 나면 아무것도 지우지 않고 멈춥니다.
+   먼저 실패 원인을 로그로 확인합니다. 그다음 아래 스크립트를 **root 권한으로 한 번에** 실행합니다. 컨테이너 정지 실패, 볼륨 미마운트, MySQL 데이터 디렉터리가 아님, 완료 표식 있음, 표식 확인 중 오류 중 하나라도 해당하면 아무것도 지우지 않고 멈춥니다. 표식은 `find`로 **없다는 것이 확인된 경우에만** 삭제로 넘어갑니다.
 
    ```bash
    sudo docker logs keepit-mysql 2>&1 | grep -E 'ERROR|Entrypoint'
-   cd /opt/keepit
-   sudo docker compose --env-file .image.env -f docker-compose.dev.yml stop app mysql
-   sudo bash -euc '
+   sudo bash -euo pipefail -c '
+     cd /opt/keepit
+     docker compose --env-file .image.env -f docker-compose.dev.yml stop app mysql
+     [ "$(docker inspect -f "{{.State.Running}}" keepit-mysql)" = false ] || { echo "MySQL이 아직 실행 중: 중단" >&2; exit 1; }
      mount=/srv/keepit/mysql-volume
      data="$mount/data"
      mountpoint -q "$mount" || { echo "볼륨이 마운트되지 않음: 중단" >&2; exit 1; }
-     if [ -e "$data/.keepit-init-complete" ]; then echo "완료 표식 있음(정상 DB): 중단" >&2; exit 1; fi
      [ -d "$data/mysql" ] || { echo "MySQL 데이터 디렉터리가 아님: 중단" >&2; exit 1; }
+     marker=$(find "$data" -maxdepth 1 -name .keepit-init-complete -print -quit)
+     [ -z "$marker" ] || { echo "완료 표식 있음(정상 DB): 중단" >&2; exit 1; }
      find "$data" -mindepth 1 -delete
      echo "데이터 디렉터리를 비웠습니다. 배포를 다시 실행하세요."
    '
