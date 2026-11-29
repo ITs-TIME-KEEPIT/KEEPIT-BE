@@ -199,14 +199,33 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
 
    **초기화가 중간에 실패하면** 데이터 디렉터리에 시스템 테이블은 남지만 완료 표식은 없습니다. 공식 이미지는 다음 시작 때 초기화를 건너뛰므로, MySQL은 떠도 healthcheck가 계속 실패하고 앱은 시작하지 않습니다. 원인을 고친 뒤 아래처럼 데이터 디렉터리를 비우고 다시 배포합니다. **완료 표식이 있는 정상 DB에는 실행하지 않습니다.**
 
+   먼저 MySQL과 앱을 멈추고, 아래 스크립트를 **root 권한으로 한 번에** 실행합니다. 볼륨이 마운트되지 않았거나, 완료 표식이 있거나, MySQL 데이터 디렉터리로 보이지 않거나, 확인 중 오류가 나면 아무것도 지우지 않고 멈춥니다.
+
    ```bash
    sudo docker logs keepit-mysql 2>&1 | grep -E 'ERROR|Entrypoint'
-   test ! -e /srv/keepit/mysql-volume/data/.keepit-init-complete && echo 'incomplete init'
-   sudo docker compose -f /opt/keepit/docker-compose.dev.yml --env-file /opt/keepit/.image.env stop mysql
-   sudo find /srv/keepit/mysql-volume/data -mindepth 1 -delete
+   cd /opt/keepit
+   sudo docker compose --env-file .image.env -f docker-compose.dev.yml stop app mysql
+   sudo bash -euc '
+     mount=/srv/keepit/mysql-volume
+     data="$mount/data"
+     mountpoint -q "$mount" || { echo "볼륨이 마운트되지 않음: 중단" >&2; exit 1; }
+     if [ -e "$data/.keepit-init-complete" ]; then echo "완료 표식 있음(정상 DB): 중단" >&2; exit 1; fi
+     [ -d "$data/mysql" ] || { echo "MySQL 데이터 디렉터리가 아님: 중단" >&2; exit 1; }
+     find "$data" -mindepth 1 -delete
+     echo "데이터 디렉터리를 비웠습니다. 배포를 다시 실행하세요."
+   '
    ```
 
 4. 변경을 `develop`에 병합해 배포합니다. 배포 로그에서 health check 통과와 데이터 이관을 확인한 뒤 `sudo rm /opt/keepit/initdb/10-keepit.sql`로 덤프를 지웁니다.
+   이어서 EC2를 한 번 재부팅해 볼륨이 Docker보다 먼저 마운트되는지 확인합니다. 재부팅 후 아래 결과에서 마운트 시각이 Docker 시작보다 앞서고, `keepit-mysql`·`keepit-app`이 모두 실행 중이며 health가 `UP`이어야 합니다.
+
+   ```bash
+   sudo reboot
+   # 다시 접속한 뒤
+   systemctl show -p Id -p ActiveEnterTimestamp "$(systemd-escape --path --suffix=mount /srv/keepit/mysql-volume)" docker.service
+   sudo docker ps --format '{{.Names}} {{.Status}}'
+   curl -s http://127.0.0.1:8080/actuator/health
+   ```
 5. RDS 삭제 방지를 끄고 나머지 변경(RDS·DB 서브넷·DB 보안 그룹 삭제)을 적용합니다. state에 남은 설정대로 최종 스냅샷 `keepit-dev-final`이 만들어집니다.
 
    ```powershell
