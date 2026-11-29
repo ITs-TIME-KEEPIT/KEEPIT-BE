@@ -3,7 +3,7 @@
 조회 기준: 2026-11-17(EBS gp3·S3), 2026-11-28(EC2 t3.small·EBS 스냅샷). USD, 월 730시간, On-Demand, 세금·크레딧 차감 전.
 구성: EC2 1대에서 Spring Boot와 MySQL 8.4 컨테이너를 함께 실행합니다. RDS는 사용하지 않습니다.
 EBS·스냅샷·S3 단가는 AWS Price List API, t3.small 단가는 AWS 요금 페이지가 쓰는 공개 서울 리전 데이터(같은 SKU 체계)를 사용했습니다.
-IPv4 단가는 아래 공식 요금 페이지에서 확인했습니다.
+공인 IPv4(Elastic IP 포함) 단가는 아래 공식 요금 페이지에서 확인했습니다. Elastic IP는 EC2에 연결하지 않고 보유만 해도 같은 요금이 나갑니다.
 
 | 항목 | 계산 기준 | 월 USD |
 | --- | --- | ---: |
@@ -11,7 +11,7 @@ IPv4 단가는 아래 공식 요금 페이지에서 확인했습니다.
 | EC2 루트 gp3 20 GiB | $ 0.0912000000/GiB-month × 20 | $1.8240 |
 | MySQL 데이터 gp3 10 GiB | $ 0.0912000000/GiB-month × 10 | $0.9120 |
 | MySQL 스냅샷 예시: 7개 합계 5 GB 저장 | $ 0.0500000000/GB-month × 5 | $0.2500 |
-| Public IPv4, 1 address | $0.005/hour × 730 | $3.6500 |
+| Elastic IP 1개 (EC2 연결) | $0.005/hour × 730 | $3.6500 |
 | S3 Standard example: 1 GB stored | $ 0.0250000000/GB-month × 1 | $0.0250 |
 | **기본 합계** | **S3 1GB·스냅샷 5GB 가정** | **$25.64** |
 

@@ -13,10 +13,10 @@ output "ec2_instance_id" {
   value = aws_instance.app.id
 }
 
-# 개발 API에 직접 접속할 때 사용할 EC2의 공인 IPv4를 출력합니다.
+# 개발 API에 직접 접속할 때 사용할 고정 공인 IPv4(Elastic IP)를 출력합니다.
 output "ec2_public_ip" {
-  description = "Auto-assigned public IPv4 changes after stop/start. No Elastic IP is created."
-  value       = aws_instance.app.public_ip
+  description = "Elastic IP; stays the same across EC2 stop/start and instance type changes."
+  value       = aws_eip.app.public_ip
 }
 
 # 운영자가 개발 EC2에 접속할 때 사용할 Session Manager 명령을 출력합니다.

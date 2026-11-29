@@ -81,7 +81,12 @@ check(value("aws_s3_bucket_versioning.files")["versioning_configuration"][0]["st
 check(not value("aws_s3_bucket.files")["force_destroy"], "S3 must not delete objects automatically on destroy")
 
 # 고정비 네트워크 서비스와 추가 인터넷 경로가 없는지 확인한다.
-check(not any(item["type"] in {"aws_nat_gateway", "aws_lb", "aws_eip"} for item in resources.values()), "Unreviewed fixed-cost network services")
+check(not any(item["type"] in {"aws_nat_gateway", "aws_lb"} for item in resources.values()), "Unreviewed fixed-cost network services")
+# Elastic IP는 개발 EC2에 연결된 한 개만 허용한다. 연결하지 않고 보유만 해도 과금된다.
+eips = [item for item in resources.values() if item["type"] == "aws_eip"]
+check(len(eips) == 1 and eips[0]["values"]["domain"] == "vpc", "Expected exactly one VPC Elastic IP")
+check("aws_eip_association.app" in resources, "The Elastic IP must be associated with the dev EC2")
+check(app["associate_public_ip_address"], "Changing associate_public_ip_address replaces the EC2 instance")
 check(len([item for item in resources.values() if item["type"] == "aws_route"]) == 1, "Only the public subnet may have an internet route")
 
 # 동작별 변경 수를 세어 검토 문서를 만든다.

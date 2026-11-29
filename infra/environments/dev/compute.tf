@@ -48,6 +48,7 @@ resource "aws_iam_instance_profile" "app" {
 }
 
 # 퍼블릭 서브넷에 개발 EC2를 만들고 첫 부팅 때 서버 준비 스크립트를 실행합니다.
+# associate_public_ip_address를 바꾸면 EC2가 교체되므로 true로 두고, 고정 IP는 아래 aws_eip로 덮어씁니다.
 # Spring Boot와 MySQL 컨테이너를 함께 실행하므로 RAM 2 GiB인 t3.small을 사용합니다.
 resource "aws_instance" "app" {
   ami                         = data.aws_ami.ubuntu.id
@@ -101,4 +102,22 @@ resource "aws_instance" "app" {
       error_message = "The selected AMI must have an EBS root disk."
     }
   }
+}
+
+# EC2 중지·시작이나 사양 변경 후에도 바뀌지 않는 개발 서버 공인 IPv4를 할당합니다.
+# EC2에 연결된 동안의 요금은 자동 할당 공인 IPv4와 같고, 연결하지 않고 보유만 해도 같은 요금이 나갑니다.
+resource "aws_eip" "app" {
+  domain = "vpc"
+  tags   = { Name = local.name }
+
+  # 팀에 공유한 고정 IP를 Terraform이 실수로 반납하지 않도록 막습니다.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# 고정 IPv4를 개발 EC2에 연결합니다. 연결하면 기존 자동 할당 공인 IPv4는 AWS가 회수합니다.
+resource "aws_eip_association" "app" {
+  allocation_id = aws_eip.app.id
+  instance_id   = aws_instance.app.id
 }

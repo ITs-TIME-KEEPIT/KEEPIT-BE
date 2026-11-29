@@ -1,7 +1,7 @@
 # Terraform 변경 계획 검토
 
-검증일: 2026-11-28. 실제 계정 데이터 조회 후 생성한 plan을 분석했습니다.
-계획: **create 5개, delete 10개, update 3개**.
+검증일: 2026-11-29. 실제 계정 데이터 조회 후 생성한 plan을 분석했습니다.
+계획: **create 2개, delete 10개**.
 **apply는 실행하지 않았습니다.** 데이터 조회와 로컬 파일 작성만 수행했습니다.
 
 - 계정: `781953768324`; 리전: `ap-northeast-2`
@@ -17,16 +17,10 @@
 | `aws_db_instance` | delete | 1 |
 | `aws_db_parameter_group` | delete | 1 |
 | `aws_db_subnet_group` | delete | 1 |
-| `aws_dlm_lifecycle_policy` | create | 1 |
-| `aws_ebs_volume` | create | 1 |
-| `aws_iam_role` | create | 1 |
-| `aws_iam_role_policy` | update | 1 |
-| `aws_iam_role_policy_attachment` | create | 1 |
-| `aws_instance` | update | 1 |
+| `aws_eip` | create | 1 |
+| `aws_eip_association` | create | 1 |
 | `aws_route_table` | delete | 1 |
 | `aws_route_table_association` | delete | 2 |
 | `aws_security_group` | delete | 1 |
 | `aws_subnet` | delete | 2 |
-| `aws_volume_attachment` | create | 1 |
-| `aws_vpc_security_group_egress_rule` | update | 1 |
 | `aws_vpc_security_group_ingress_rule` | delete | 1 |

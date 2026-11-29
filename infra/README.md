@@ -18,7 +18,8 @@
 | 네트워크 | VPC 1개, EC2 퍼블릭 서브넷 1개 | DB가 EC2 안에 있어 격리 서브넷·DB 보안 그룹 불필요 |
 | 서버 관리 | Session Manager, SSH 포트·키 없음 | 인바운드 관리 포트 불필요 |
 | DB 비밀번호 | GitHub Secret `DB_USERNAME`·`DB_PASSWORD`를 배포 시 KMS로 암호화해 전달, root는 무작위 | 비밀번호를 코드·user data·Terraform state에 넣지 않음 |
-| 고정비 부가 서비스 | NAT Gateway·ALB·EIP·유료 VPC endpoint 미생성 | 개발 환경 고정비 최소화 |
+| 공인 IP | Elastic IP 1개를 EC2에 연결, `prevent_destroy` | 중지·시작·사양 변경 후에도 주소 유지. 요금은 자동 할당 공인 IPv4와 같음 |
+| 고정비 부가 서비스 | NAT Gateway·ALB·유료 VPC endpoint 미생성 | 개발 환경 고정비 최소화 |
 
 `t3.micro`(1 GiB)는 JVM과 MySQL을 함께 실행하면 OOM 위험이 커서 `t3.small`을 사용합니다.
 ARM 이미지를 별도 빌드·검증하면 `t4g.small`을 비교할 수 있지만, 현재 설계의 AMI는 x86 전용입니다.
@@ -246,7 +247,8 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
 - MySQL 데이터 볼륨과 S3는 `prevent_destroy`가 켜져 있어 일반적인 destroy가 중단됩니다.
 - 정리할 때 별도 승인을 받고 백업을 확보한 후 이 보호 장치를 의도적으로 해제해야 합니다. `force_destroy`는 켜지 않습니다.
 - 기존 RDS 삭제 시 최종 스냅샷 `keepit-dev-final`이 남습니다. 이관을 확인하고 직접 지우기 전까지 과금됩니다.
-- EC2 자동 public IPv4는 중지·시작 후 바뀔 수 있습니다. EIP를 만들지 않았으므로 DNS 고정 운영은 다음 설계에서 결정합니다.
+- 개발 서버 주소는 Elastic IP(`ec2_public_ip` 출력)로 고정합니다. EC2를 교체해도 `aws_eip_association`이 같은 주소를 다시 연결합니다. Elastic IP는 `prevent_destroy`로 보호하며, 반납하면 같은 주소를 되찾을 수 없습니다.
+- `aws_instance.app`의 `associate_public_ip_address`는 바꾸면 EC2가 교체되므로 `true`로 둡니다. Elastic IP를 연결하면 자동 할당 주소는 AWS가 회수합니다.
 - EC2 root disk는 종료 시 삭제됩니다. DB 파일은 별도 EBS 볼륨, 사용자 파일은 S3에 보관합니다. Compose는 볼륨 안의 `data` 디렉터리가 없으면 MySQL을 시작하지 않아, 마운트 실패 시 루트 디스크에 빈 DB를 만들지 않습니다. 배포 중 GitHub Secret으로 `.env`를 다시 만들고 ECR에서 이미지를 다운로드합니다.
 - 현재는 단독 검토용 local state입니다. 첫 apply 후 state를 잃으면 리소스 연결을 잃으므로 Git 외부의 암호화된 저장소에 백업해야 합니다.
 - **팀이 apply하기 전에는 S3 backend(버전 관리·암호화·퍼블릭 차단·`use_lockfile=true`)로 이전해야 합니다.**
