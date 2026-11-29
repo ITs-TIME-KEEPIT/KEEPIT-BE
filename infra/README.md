@@ -152,7 +152,7 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
 - 계정 이름 변경: `RENAME USER '<기존 계정>'@'%' TO '<새 계정>'@'%';` (권한은 그대로 따라갑니다). 새 계정을 따로 만들 때는 `CREATE USER` 후 `GRANT ALL ON keepit.* TO ...`로 권한을 줍니다.
 - 공식 이미지의 `MYSQL_USER`·`MYSQL_PASSWORD`는 비밀번호를 SQL에 이스케이프 없이 넣어 `'`·`\`가 든 값이 깨지므로 쓰지 않습니다. `infra/mysql-initdb/00-keepit-app-user.sh`가 값을 이스케이프해 계정을 만듭니다.
 
-배포 러너가 개별 Secret을 Compose dotenv 형식으로 합쳐 KMS로 암호화한 뒤 암호문을 SSM에 전달합니다. 생성한 파일은 UTF-8 4,096바이트까지 지원합니다. EC2가 자기 IAM 역할로 복호화해 권한 `0600`의 `/opt/keepit/.env`로 저장하고, 그중 DB 계정 두 항목만 `KEEPIT_DB_USERNAME`·`KEEPIT_DB_PASSWORD`로 바꿔 `/opt/keepit/.mysql.env`에 저장합니다. 배포 스크립트는 같은 단계에서 데이터 볼륨을 처음 한 번 포맷·마운트하고, 재부팅 때 Docker보다 먼저 마운트되도록 `/etc/fstab`에 `x-systemd.before=docker.service`로 등록합니다. 또 `infra/mysql-initdb/`의 초기화 스크립트를 `/opt/keepit/initdb`로 복사합니다. EC2를 교체해도 워크플로가 파일을 다시 생성합니다. 값을 변경한 뒤 `develop`의 워크플로를 수동으로 실행하면 컨테이너에 반영됩니다.
+배포 러너가 개별 Secret을 Compose dotenv 형식으로 합쳐 KMS로 암호화한 뒤 암호문을 SSM에 전달합니다. 생성한 파일은 UTF-8 4,096바이트까지 지원합니다. EC2가 자기 IAM 역할로 복호화해 권한 `0600`의 `/opt/keepit/.env`로 저장하고, 그중 DB 계정 두 항목만 `KEEPIT_DB_USERNAME`·`KEEPIT_DB_PASSWORD`로 바꿔 `/opt/keepit/.mysql.env`에 저장합니다. 배포 스크립트는 같은 단계에서 데이터 볼륨을 마운트하고(포맷은 하지 않음, 아래 전환 절차 2-1단계에서 한 번 수동으로 포맷), 재부팅 때 Docker보다 먼저 마운트되도록 `/etc/fstab`에 `x-systemd.before=docker.service`로 등록합니다. 또 `infra/mysql-initdb/`의 초기화 스크립트를 `/opt/keepit/initdb`로 복사합니다. EC2를 교체해도 워크플로가 파일을 다시 생성합니다. 값을 변경한 뒤 `develop`의 워크플로를 수동으로 실행하면 컨테이너에 반영됩니다.
 
 수동 실행은 GitHub의 **Actions → Deploy to EC2 → Run workflow**에서 `develop`을 선택합니다. GitHub가 수동 실행을 제공하려면 기본 브랜치에도 해당 워크플로 파일이 있어야 합니다.
 
@@ -184,6 +184,18 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
    terraform plan -out=phase1.tfplan -target="aws_instance.app" -target="aws_volume_attachment.mysql_data" -target="aws_dlm_lifecycle_policy.mysql_data"
    terraform apply phase1.tfplan
    ```
+
+2-1. **데이터 볼륨을 한 번만 직접 포맷합니다.** 배포 스크립트는 기존 데이터를 지울 위험 때문에 볼륨을 절대 포맷하지 않고, ext4·라벨 `keepit-mysql`이 아니면 배포를 중단합니다. 새 암호화 EBS 볼륨은 읽으면 0이 아닌 값이 나오므로 내용으로 "새 볼륨"을 판단할 수 없어, 사람이 볼륨 ID와 상태를 확인하고 포맷합니다. Session Manager로 EC2에 접속해 실행합니다.
+
+   ```bash
+   vol=<terraform output -raw mysql_data_volume_id 값>   # 예: vol-045956ad73f53f546
+   dev=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${vol//-/}
+   lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$(readlink -f "$dev")"   # 10G, FSTYPE·MOUNTPOINT 비어 있어야 함
+   sudo blkid -p "$dev"; echo "blkid_rc=$?"                                 # 출력 없이 2여야 함
+   sudo mkfs.ext4 -L keepit-mysql "$dev"                                     # 기존 파일 시스템이 있으면 확인을 묻고 멈춤
+   ```
+
+   이미 `keepit-mysql` 라벨의 ext4로 포맷된 볼륨은 다시 포맷하지 않습니다. EC2를 교체하거나 스냅샷에서 볼륨을 복구할 때도 포맷 없이 그대로 연결합니다.
 
 3. Session Manager로 EC2에 접속해 RDS 덤프를 초기 적재 폴더에 만듭니다. MySQL 컨테이너는 데이터 디렉터리가 비어 있는 최초 실행 때 이름순으로 `00` 앱 계정 생성 → `10-keepit.sql` 덤프 적재 → `99` 완료 표식 기록을 실행합니다. 표식이 있어야 healthy가 되고, 앱은 그 후 시작합니다.
 

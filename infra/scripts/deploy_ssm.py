@@ -150,24 +150,14 @@ if mountpoint -q "$mysql_mount"; then
     exit 1
   fi
 else
-  # blkid는 읽기 오류일 때도 "서명 없음"(종료 코드 2)을 낼 수 있으므로, 앞쪽 16 MiB를 직접 읽어
-  # 전부 0인 새 볼륨임을 확인한 경우에만 포맷한다. 읽기 오류나 알 수 없는 내용이면 배포를 중단한다.
-  probe=0
-  blkid -p "$mysql_dev" >/dev/null 2>&1 || probe=$?
-  if (( probe == 2 )); then
-    zero=0
-    cmp -s -n $((16 * 1024 * 1024)) "$mysql_dev" /dev/zero || zero=$?
-    if (( zero == 0 )); then
-      mkfs.ext4 -q -L keepit-mysql "$mysql_dev"
-    elif (( zero == 1 )); then
-      echo "MySQL data volume has data but no recognizable file system; not formatting." >&2
-      exit 1
-    else
-      echo "Could not read the MySQL data volume; not formatting." >&2
-      exit 1
-    fi
-  elif (( probe != 0 )); then
-    echo "Could not inspect the MySQL data volume." >&2
+  # 배포 스크립트는 볼륨을 절대 포맷하지 않는다. blkid는 읽기 오류일 때도 "서명 없음"을 낼 수 있고,
+  # 새 암호화 EBS 볼륨은 읽으면 0이 아닌 값이 나와 "새 볼륨"을 자동으로 증명할 수 없기 때문이다.
+  # 운영자가 README 절차대로 한 번 포맷한 ext4(라벨 keepit-mysql)일 때만 마운트하고, 그 외에는 중단한다.
+  fs_type=$(blkid -p -s TYPE -o value "$mysql_dev" 2>/dev/null || true)
+  fs_label=$(blkid -p -s LABEL -o value "$mysql_dev" 2>/dev/null || true)
+  if [[ "$fs_type" != ext4 || "$fs_label" != keepit-mysql ]]; then
+    echo "MySQL data volume is not an ext4 file system labeled keepit-mysql (type='$fs_type', label='$fs_label')." >&2
+    echo "Format it once by hand as described in infra/README.md; deployment never formats volumes." >&2
     exit 1
   fi
 fi
