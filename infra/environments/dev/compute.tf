@@ -48,9 +48,10 @@ resource "aws_iam_instance_profile" "app" {
 }
 
 # 퍼블릭 서브넷에 개발 EC2를 만들고 첫 부팅 때 서버 준비 스크립트를 실행합니다.
+# Spring Boot와 MySQL 컨테이너를 함께 실행하므로 RAM 2 GiB인 t3.small을 사용합니다.
 resource "aws_instance" "app" {
   ami                         = data.aws_ami.ubuntu.id
-  instance_type               = "t3.micro"
+  instance_type               = "t3.small"
   subnet_id                   = aws_subnet.public.id
   vpc_security_group_ids      = [aws_security_group.app.id]
   associate_public_ip_address = true
