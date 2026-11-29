@@ -65,6 +65,7 @@ infra/
     outputs.tf               # IP, 데이터 볼륨 ID, JDBC URL 등 비밀값 없는 출력
     templates/bootstrap.sh   # Docker/Compose·SSM·swap·로그 제한
     .terraform.lock.hcl      # 검증한 Provider 버전과 체크섬; Git에 포함
+  mysql-initdb/               # MySQL 최초 초기화 스크립트: 00 앱 계정 생성, 99 완료 표식
   scripts/
     review_plan.py           # 저장된 plan의 보안·비용 경계 검사
     estimate_cost.py         # 공개 단가 스냅샷에서 비용 재계산
@@ -145,9 +146,12 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
 | `KAKAO_APP_ID` | 선택 | 다른 카카오 앱을 쓸 때 해당 숫자 ID. 기본값은 `1659627` |
 
 `DB_URL`은 `docker-compose.dev.yml`에서 `jdbc:mysql://mysql:3306/keepit?...`으로 고정하므로 더 이상 Secret으로 받지 않습니다. 기존 `DB_URL` Secret은 지워도 됩니다.
-`DB_USERNAME`·`DB_PASSWORD`는 MySQL 데이터 디렉터리가 비어 있는 **최초 초기화 때만** 계정 생성에 쓰입니다. 이후 값을 바꾸려면 MySQL 안에서 `ALTER USER`로 먼저 바꾼 뒤 Secret을 갱신합니다.
+`DB_USERNAME`·`DB_PASSWORD`는 MySQL 데이터 디렉터리가 비어 있는 **최초 초기화 때만** 계정 생성에 쓰입니다. 초기화가 끝난 뒤 Secret만 바꾸면 MySQL 계정은 바뀌지 않으므로, MySQL에서 먼저 바꾼 뒤 Secret을 갱신하고 배포합니다.
+- 비밀번호 변경: `ALTER USER '<계정>'@'%' IDENTIFIED BY '<새 비밀번호>';`
+- 계정 이름 변경: `RENAME USER '<기존 계정>'@'%' TO '<새 계정>'@'%';` (권한은 그대로 따라갑니다). 새 계정을 따로 만들 때는 `CREATE USER` 후 `GRANT ALL ON keepit.* TO ...`로 권한을 줍니다.
+- 공식 이미지의 `MYSQL_USER`·`MYSQL_PASSWORD`는 비밀번호를 SQL에 이스케이프 없이 넣어 `'`·`\`가 든 값이 깨지므로 쓰지 않습니다. `infra/mysql-initdb/00-keepit-app-user.sh`가 값을 이스케이프해 계정을 만듭니다.
 
-배포 러너가 개별 Secret을 Compose dotenv 형식으로 합쳐 KMS로 암호화한 뒤 암호문을 SSM에 전달합니다. 생성한 파일은 UTF-8 4,096바이트까지 지원합니다. EC2가 자기 IAM 역할로 복호화해 권한 `0600`의 `/opt/keepit/.env`로 저장하고, 그중 DB 계정 두 항목만 `MYSQL_USER`·`MYSQL_PASSWORD`로 바꿔 `/opt/keepit/.mysql.env`에 저장합니다. 배포 스크립트는 같은 단계에서 데이터 볼륨을 처음 한 번 포맷·마운트하고 `/etc/fstab`에 등록합니다. EC2를 교체해도 워크플로가 파일을 다시 생성합니다. 값을 변경한 뒤 `develop`의 워크플로를 수동으로 실행하면 컨테이너에 반영됩니다.
+배포 러너가 개별 Secret을 Compose dotenv 형식으로 합쳐 KMS로 암호화한 뒤 암호문을 SSM에 전달합니다. 생성한 파일은 UTF-8 4,096바이트까지 지원합니다. EC2가 자기 IAM 역할로 복호화해 권한 `0600`의 `/opt/keepit/.env`로 저장하고, 그중 DB 계정 두 항목만 `KEEPIT_DB_USERNAME`·`KEEPIT_DB_PASSWORD`로 바꿔 `/opt/keepit/.mysql.env`에 저장합니다. 배포 스크립트는 같은 단계에서 데이터 볼륨을 처음 한 번 포맷·마운트하고, 재부팅 때 Docker보다 먼저 마운트되도록 `/etc/fstab`에 `x-systemd.before=docker.service`로 등록합니다. 또 `infra/mysql-initdb/`의 초기화 스크립트를 `/opt/keepit/initdb`로 복사합니다. EC2를 교체해도 워크플로가 파일을 다시 생성합니다. 값을 변경한 뒤 `develop`의 워크플로를 수동으로 실행하면 컨테이너에 반영됩니다.
 
 수동 실행은 GitHub의 **Actions → Deploy to EC2 → Run workflow**에서 `develop`을 선택합니다. GitHub가 수동 실행을 제공하려면 기본 브랜치에도 해당 워크플로 파일이 있어야 합니다.
 
@@ -180,7 +184,7 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
    terraform apply phase1.tfplan
    ```
 
-3. Session Manager로 EC2에 접속해 RDS 덤프를 초기 적재 폴더에 만듭니다. MySQL 컨테이너는 데이터 디렉터리가 비어 있는 최초 실행 때 `/opt/keepit/initdb/*.sql`을 `keepit` DB에 적재한 뒤에 healthy가 되고, 앱은 그 후 시작합니다.
+3. Session Manager로 EC2에 접속해 RDS 덤프를 초기 적재 폴더에 만듭니다. MySQL 컨테이너는 데이터 디렉터리가 비어 있는 최초 실행 때 이름순으로 `00` 앱 계정 생성 → `10-keepit.sql` 덤프 적재 → `99` 완료 표식 기록을 실행합니다. 표식이 있어야 healthy가 되고, 앱은 그 후 시작합니다.
 
    ```bash
    sudo install -d -m 0750 /opt/keepit/initdb
@@ -192,6 +196,15 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
    ```
 
    MySQL 이미지는 초기 SQL을 root가 아니라 `mysql` 사용자(uid 999)로 읽습니다. 소유자를 바꾸지 않으면 컨테이너가 `Permission denied`로 종료됩니다. 배포 스크립트도 매 배포 때 이 폴더의 소유자를 맞춥니다.
+
+   **초기화가 중간에 실패하면** 데이터 디렉터리에 시스템 테이블은 남지만 완료 표식은 없습니다. 공식 이미지는 다음 시작 때 초기화를 건너뛰므로, MySQL은 떠도 healthcheck가 계속 실패하고 앱은 시작하지 않습니다. 원인을 고친 뒤 아래처럼 데이터 디렉터리를 비우고 다시 배포합니다. **완료 표식이 있는 정상 DB에는 실행하지 않습니다.**
+
+   ```bash
+   sudo docker logs keepit-mysql 2>&1 | grep -E 'ERROR|Entrypoint'
+   test ! -e /srv/keepit/mysql-volume/data/.keepit-init-complete && echo 'incomplete init'
+   sudo docker compose -f /opt/keepit/docker-compose.dev.yml --env-file /opt/keepit/.image.env stop mysql
+   sudo find /srv/keepit/mysql-volume/data -mindepth 1 -delete
+   ```
 
 4. 변경을 `develop`에 병합해 배포합니다. 배포 로그에서 health check 통과와 데이터 이관을 확인한 뒤 `sudo rm /opt/keepit/initdb/10-keepit.sql`로 덤프를 지웁니다.
 5. RDS 삭제 방지를 끄고 나머지 변경(RDS·DB 서브넷·DB 보안 그룹 삭제)을 적용합니다. state에 남은 설정대로 최종 스냅샷 `keepit-dev-final`이 만들어집니다.
