@@ -1,62 +1,89 @@
-# 서로 다른 가용 영역에 있는 격리 서브넷 두 개를 RDS 배치에 사용할 그룹으로 묶습니다.
-resource "aws_db_subnet_group" "main" {
-  name       = local.name
-  subnet_ids = aws_subnet.database[*].id
-}
+# MySQL 컨테이너 데이터 전용 EBS 볼륨을 EC2와 같은 가용 영역에 만듭니다.
+# 루트 디스크는 EC2 교체 시 삭제되므로 DB 파일은 이 볼륨에만 저장합니다.
+resource "aws_ebs_volume" "mysql_data" {
+  availability_zone = local.availability_zone
+  size              = 10
+  type              = "gp3"
+  encrypted         = true
 
-# MySQL 8.4에 적용할 데이터베이스 설정을 정의합니다.
-resource "aws_db_parameter_group" "mysql" {
-  name_prefix = "${local.name}-mysql84-"
-  family      = "mysql8.4"
-
-  # 인증 정보와 쿼리가 암호화된 연결을 통해서만 오가도록 TLS를 요구합니다.
-  parameter {
-    name  = "require_secure_transport"
-    value = "1"
+  # 아래 DLM 정책이 이 태그로 일일 스냅샷 대상을 찾습니다.
+  tags = {
+    Name     = "${local.name}-mysql-data"
+    Snapshot = "${local.name}-mysql"
   }
-}
 
-# EC2와 같은 가용 영역에 비공개 MySQL RDS 한 대를 생성합니다.
-resource "aws_db_instance" "main" {
-  identifier     = local.name
-  engine         = "mysql"
-  engine_version = "8.4"
-  instance_class = "db.t4g.micro"
-
-  allocated_storage     = 20
-  max_allocated_storage = 0 # No unreviewed automatic storage growth; monitor free space.
-  storage_type          = "gp3"
-  storage_encrypted     = true
-
-  db_name                     = "keepit"
-  username                    = "keepit_admin"
-  manage_master_user_password = true
-  db_subnet_group_name        = aws_db_subnet_group.main.name
-  parameter_group_name        = aws_db_parameter_group.mysql.name
-  vpc_security_group_ids      = [aws_security_group.database.id]
-  availability_zone           = local.availability_zone
-  multi_az                    = false
-  publicly_accessible         = false
-  port                        = 3306
-  ca_cert_identifier          = "rds-ca-rsa2048-g1"
-
-  backup_retention_period      = 1
-  backup_window                = "18:00-18:30"
-  maintenance_window           = "sun:19:00-sun:19:30"
-  auto_minor_version_upgrade   = true
-  allow_major_version_upgrade  = false
-  engine_lifecycle_support     = "open-source-rds-extended-support-disabled"
-  performance_insights_enabled = false
-  monitoring_interval          = 0
-  copy_tags_to_snapshot        = true
-  deletion_protection          = true
-  skip_final_snapshot          = false
-  final_snapshot_identifier    = "${local.name}-final"
-  delete_automated_backups     = false
-  apply_immediately            = false
-
-  # Terraform이 실수로 DB를 삭제하거나 교체하는 것을 막습니다.
+  # Terraform이 실수로 DB 볼륨을 삭제하거나 교체하는 것을 막습니다.
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# 데이터 볼륨을 개발 EC2에 연결합니다. 포맷·마운트는 배포 스크립트가 처음 한 번 수행합니다.
+resource "aws_volume_attachment" "mysql_data" {
+  device_name = "/dev/sdf"
+  volume_id   = aws_ebs_volume.mysql_data.id
+  instance_id = aws_instance.app.id
+
+  # 분리 전에 EC2를 중지해 MySQL이 쓰는 중인 파일 시스템을 강제로 떼어 내지 않게 합니다.
+  stop_instance_before_detaching = true
+}
+
+# DLM이 EBS 스냅샷을 만들고 지울 때 인수할 서비스 역할의 신뢰 정책입니다.
+data "aws_iam_policy_document" "dlm_trust" {
+  # 허용할 동작은 STS를 통한 역할 인수입니다.
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    # 역할을 인수할 AWS 서비스 주체를 DLM으로 제한합니다.
+    principals {
+      type        = "Service"
+      identifiers = ["dlm.amazonaws.com"]
+    }
+  }
+}
+
+# RDS 자동 백업을 대신할 스냅샷 작업용 역할을 만듭니다.
+resource "aws_iam_role" "dlm" {
+  name               = "${local.name}-dlm"
+  assume_role_policy = data.aws_iam_policy_document.dlm_trust.json
+}
+
+# AWS 관리형 DLM 서비스 정책으로 스냅샷 생성·삭제 권한을 부여합니다.
+resource "aws_iam_role_policy_attachment" "dlm" {
+  role       = aws_iam_role.dlm.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+}
+
+# 매일 한국시간 오전 3시에 DB 볼륨 스냅샷을 만들고 최근 7개만 보관합니다.
+# 실행 중 스냅샷은 crash-consistent이며 InnoDB 복구에 의존하므로, 중요한 변경 전에는 mysqldump도 함께 받습니다.
+resource "aws_dlm_lifecycle_policy" "mysql_data" {
+  description        = "Daily snapshots of the keepit-dev MySQL data volume"
+  execution_role_arn = aws_iam_role.dlm.arn
+  state              = "ENABLED"
+
+  # 태그가 일치하는 EBS 볼륨을 스냅샷 대상으로 지정합니다.
+  policy_details {
+    resource_types = ["VOLUME"]
+    target_tags    = { Snapshot = "${local.name}-mysql" }
+
+    # 스냅샷 시각은 UTC 기준이며 18:00 UTC는 한국시간 03:00입니다.
+    schedule {
+      name      = "daily"
+      copy_tags = true
+
+      # 24시간마다 지정한 시각에 스냅샷을 만듭니다.
+      create_rule {
+        interval      = 24
+        interval_unit = "HOURS"
+        times         = ["18:00"]
+      }
+
+      # 오래된 스냅샷은 개수 기준으로 자동 삭제합니다.
+      retain_rule {
+        count = 7
+      }
+    }
+  }
+
+  depends_on = [aws_iam_role_policy_attachment.dlm]
 }

@@ -1,4 +1,4 @@
-# EC2와 RDS가 함께 사용하는 개발용 사설 네트워크를 만듭니다.
+# 개발 EC2가 사용하는 사설 네트워크를 만듭니다.
 resource "aws_vpc" "main" {
   cidr_block           = "10.42.0.0/16"
   enable_dns_support   = true
@@ -21,17 +21,6 @@ resource "aws_subnet" "public" {
   tags                    = { Name = "${local.name}-public" }
 }
 
-# RDS 서브넷 그룹에 넣을 격리 서브넷 두 개를 서로 다른 가용 영역에 만듭니다.
-resource "aws_subnet" "database" {
-  count = 2
-
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index + 10)
-  availability_zone       = data.aws_availability_zones.available.names[count.index]
-  map_public_ip_on_launch = false
-  tags                    = { Name = "${local.name}-db-${count.index + 1}" }
-}
-
 # EC2 서브넷에 연결할 라우팅 테이블을 만듭니다.
 resource "aws_route_table" "public" {
   vpc_id = aws_vpc.main.id
@@ -49,20 +38,6 @@ resource "aws_route" "internet" {
 resource "aws_route_table_association" "public" {
   subnet_id      = aws_subnet.public.id
   route_table_id = aws_route_table.public.id
-}
-
-# DB용 테이블에는 VPC 내부 경로만 남기고 인터넷·NAT 경로를 추가하지 않습니다.
-resource "aws_route_table" "database" {
-  vpc_id = aws_vpc.main.id
-  tags   = { Name = "${local.name}-db-isolated" }
-}
-
-# 두 RDS 서브넷에 같은 격리 라우팅 테이블을 적용합니다.
-resource "aws_route_table_association" "database" {
-  count = 2
-
-  subnet_id      = aws_subnet.database[count.index].id
-  route_table_id = aws_route_table.database.id
 }
 
 # Spring Boot가 실행되는 EC2에 연결할 보안 그룹을 만듭니다.
@@ -94,26 +69,10 @@ resource "aws_vpc_security_group_ingress_rule" "http_default_port" {
   description       = "Development HTTP on the default port"
 }
 
-# EC2가 SSM·ECR·S3·RDS 등에 연결할 수 있도록 IPv4 아웃바운드를 허용합니다.
+# EC2가 SSM·ECR·S3 등에 연결할 수 있도록 IPv4 아웃바운드를 허용합니다.
 resource "aws_vpc_security_group_egress_rule" "app" {
   security_group_id = aws_security_group.app.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
-  description       = "Package updates, image pulls, SSM, S3 and private RDS"
-}
-
-# RDS에 연결할 별도의 보안 그룹을 만듭니다.
-resource "aws_security_group" "database" {
-  name_prefix = "${local.name}-db-"
-  description = "Only the application security group can connect to MySQL"
-  vpc_id      = aws_vpc.main.id
-}
-
-# 앱 보안 그룹이 붙은 리소스에서 오는 MySQL 3306 연결만 RDS에 허용합니다.
-resource "aws_vpc_security_group_ingress_rule" "mysql" {
-  security_group_id            = aws_security_group.database.id
-  referenced_security_group_id = aws_security_group.app.id
-  ip_protocol                  = "tcp"
-  from_port                    = 3306
-  to_port                      = 3306
+  description       = "Package updates, image pulls, SSM and S3"
 }
