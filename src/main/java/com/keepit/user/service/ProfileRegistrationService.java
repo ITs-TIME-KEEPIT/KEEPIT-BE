@@ -4,6 +4,7 @@ import com.keepit.auth.dto.LoginResult;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.auth.service.LoginTokenService;
 import com.keepit.global.exception.BaseException;
+import com.keepit.global.security.AuthorizationHeaders;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.image.service.ImageFileStorage;
 import com.keepit.user.entity.User;
@@ -32,11 +33,12 @@ public class ProfileRegistrationService {
 
 	@Transactional
 	public LoginResult register(String authorization, String nickname, String phone, MultipartFile image) {
-		// 요청자 ID는 입력값 대신 서버가 서명한 등록 토큰에서 얻는다.
-		if (authorization == null || !authorization.startsWith("Bearer ")) {
+		// 요청자 ID는 입력값 대신 서버가 서명한 등록 토큰에서 얻는다. Bearer 접두사는 선택이며 대소문자를 구분하지 않는다.
+		String signupToken = AuthorizationHeaders.extractToken(authorization);
+		if (signupToken == null) {
 			throw new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN);
 		}
-		var identity = jwt.readSignupIdentity(authorization.substring(7))
+		var identity = jwt.readSignupIdentity(signupToken)
 				.orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
 		// 제어문자·태그는 원문에서 거부한 뒤 허용된 가장자리 공백만 제거한다.
 		if (nickname == null || !NICKNAME.matcher(nickname).matches() || nickname.isBlank()) {

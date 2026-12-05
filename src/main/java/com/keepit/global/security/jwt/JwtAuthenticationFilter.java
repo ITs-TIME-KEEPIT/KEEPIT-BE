@@ -1,6 +1,7 @@
 package com.keepit.global.security.jwt;
 
 import com.keepit.auth.exception.AuthErrorCode;
+import com.keepit.global.security.AuthorizationHeaders;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.repository.UserRepository;
 import jakarta.servlet.FilterChain;
@@ -34,13 +35,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
-		// 보호된 경로에서는 유효한 회원용 bearer 토큰만 DB 조회 대상으로 삼는다.
-		String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-		if (header == null || !header.startsWith("Bearer ")) {
+		// 보호된 경로에서는 유효한 회원용 토큰만 DB 조회 대상으로 삼는다. Bearer 접두사는 선택이며 대소문자를 구분하지 않는다.
+		String token = AuthorizationHeaders.extractToken(request.getHeader(HttpHeaders.AUTHORIZATION));
+		if (token == null) {
 			chain.doFilter(request, response);
 			return;
 		}
-		var identity = jwt.readRequestIdentity(header.substring(7));
+		var identity = jwt.readRequestIdentity(token);
 		if (identity.isEmpty()) {
 			chain.doFilter(request, response);
 			return;

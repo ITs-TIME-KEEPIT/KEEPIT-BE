@@ -233,6 +233,29 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
+	void keepitTokensAcceptOptionalCaseInsensitiveBearerScheme() throws Exception {
+		// 등록 토큰은 Bearer 없이 보내도 프로필 등록에 쓸 수 있다.
+		String signup = members.login("24125").signupToken();
+		var registered = mvc.perform(multipart(PROFILE).header("Authorization", signup)
+				.param("nickname", "접두사생략").param("phone", "01012345678"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"))
+				.andReturn().getResponse();
+		String access = json.readTree(registered.getContentAsByteArray()).get("data").get("accessToken").asString();
+
+		// 액세스 토큰은 접두사 생략·소문자·대문자 스킴 모두 같은 회원으로 인증한다.
+		for (String header : new String[] {access, "bearer " + access, "BEARER " + access}) {
+			mvc.perform(get("/api/v1/clothes").header("Authorization", header)).andExpect(status().isOk());
+		}
+
+		// 다른 스킴이나 공백이 섞인 값은 토큰으로 보지 않는다.
+		mvc.perform(get("/api/v1/clothes").header("Authorization", "Basic " + access))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(multipart(PROFILE).header("Authorization", "Basic " + members.login("24126").signupToken())
+				.param("nickname", "거부").param("phone", "01012345678"))
+				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
 	void interruptedSignupCompletesOnceAndThirdLoginRotatesToken() throws Exception {
 		var first = login(24130).andExpect(status().isOk()).andReturn().getResponse();
 		var firstData = json.readTree(first.getContentAsByteArray()).get("data");
