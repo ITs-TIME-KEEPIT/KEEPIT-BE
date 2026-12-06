@@ -23,7 +23,6 @@ import com.keepit.clothing.repository.ClothingRepository;
 import com.keepit.clothing.repository.ClothingUnavailablePeriodRepository;
 import com.keepit.region.entity.Region;
 import com.keepit.region.repository.RegionRepository;
-import com.keepit.rental.entity.RentalStatus;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -46,14 +45,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ClothingManageService {
-
-	/**
-	 * 옷을 삭제할 수 없게 하는 진행 중 거래 상태: 수락 이후 주인의 반납 확인(COMPLETED) 전까지.
-	 * 대여 파트의 RESERVED_STATUSES(날짜를 막는 상태)와 지금은 같지만, 삭제 규칙은 clothing이 따로 정한다.
-	 * 대기 신청(REQUESTED)은 막지 않는다(12/06 결정, 수락 차단은 대여 파트에 요청).
-	 */
-	public static final Set<RentalStatus> IN_PROGRESS_RENTAL_STATUSES = EnumSet.of(
-			RentalStatus.ACCEPTED, RentalStatus.HANDED_OVER, RentalStatus.RECEIVED, RentalStatus.RETURNED);
 
 	private final OwnedClothingLoader ownedClothingLoader;
 	private final ClothingRepository clothingRepository;
@@ -90,7 +81,7 @@ public class ClothingManageService {
 		Clothing clothing = ownedClothingLoader.lockOwned(userId, clothesId);
 
 		// 수락 이후 반납 확인 전인 거래가 있으면 삭제하지 않는다
-		if (clothingRepository.existsRentalInStatuses(clothing.getId(), IN_PROGRESS_RENTAL_STATUSES)) {
+		if (clothingRepository.existsRentalInStatuses(clothing.getId(), ClothingRentalStatuses.IN_PROGRESS)) {
 			throw new ClothingException(ClothingErrorCode.CLOTHING_IN_PROGRESS_RENTAL);
 		}
 
