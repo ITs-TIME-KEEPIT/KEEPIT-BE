@@ -40,8 +40,8 @@ public class ClothingQueryService {
 	public static final int DEFAULT_PAGE_SIZE = 20;
 	public static final int MAX_PAGE_SIZE = 50;
 
-	/** 대표 사진 부위 (임시: 전면 사진 중 sort_order가 가장 작은 것, 프론트 합의 필요). */
-	private static final PhotoPart THUMBNAIL_PART = PhotoPart.FRONT;
+	/** 대표 사진 부위 (임시: 전면 사진 중 sort_order가 가장 작은 것, 프론트 합의 필요). 내 옷 목록도 같은 기준을 쓴다. */
+	static final PhotoPart THUMBNAIL_PART = PhotoPart.FRONT;
 
 	private final ClothingRepository clothingRepository;
 	private final ClothingPhotoRepository photoRepository;

@@ -5,7 +5,10 @@ import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.rental.entity.RentalStatus;
 import jakarta.persistence.LockModeType;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
@@ -66,5 +69,60 @@ public interface ClothingRepository extends JpaRepository<Clothing, Long> {
 			""")
 	boolean existsRentalInStatuses(@Param("clothingId") Long clothingId,
 			@Param("statuses") Collection<RentalStatus> statuses);
+
+	/**
+	 * 내 옷 목록(커서 방식, MYP-610). 등록자 본인의 미삭제 옷을 최신 등록순(id 내림차순)으로 준다.
+	 * status가 null이면 AVAILABLE·PAUSED 모두, cursor가 null이면 처음부터. 카드에 지역이 없어 join fetch는 하지 않는다.
+	 */
+	@Query("""
+			select c from Clothing c
+			where c.owner.id = :ownerId
+			  and c.deletedAt is null
+			  and (:status is null or c.status = :status)
+			  and (:cursor is null or c.id < :cursor)
+			order by c.id desc
+			""")
+	Slice<Clothing> findMyList(@Param("ownerId") Long ownerId, @Param("status") ClothingStatus status,
+			@Param("cursor") Long cursor, Pageable pageable);
+
+	/**
+	 * 여러 옷의 주어진 상태 대여 기간을 한 번에 가져온다(내 옷 목록의 진행 중 거래, N+1 방지).
+	 * 옷마다 시작일 순. 대여 파트 코드는 고치지 않고 Rental 엔티티를 직접 읽는다.
+	 */
+	@Query("""
+			select new com.keepit.clothing.repository.ClothingRentalPeriodRow(r.clothing.id, r.startDate, r.endDate)
+			from Rental r
+			where r.clothing.id in :clothingIds
+			  and r.status in :statuses
+			order by r.clothing.id, r.startDate, r.id
+			""")
+	List<ClothingRentalPeriodRow> findRentalPeriods(@Param("clothingIds") Collection<Long> clothingIds,
+			@Param("statuses") Collection<RentalStatus> statuses);
+
+	/**
+	 * 여러 옷의 대여 집계를 한 번에 구한다(내 옷 목록, N+1 방지). 대여 건이 없는 옷은 결과에 없다.
+	 * <ul>
+	 *   <li>수락 가능한 신청: requested 상태이면서 응답 마감(expires_at)이 now 이후(같은 시각 포함)이고
+	 *       받는 날이 today 이후(오늘 포함)인 신청. Rental.accept가 막지 않는 조건과 같다.</li>
+	 *   <li>그 신청 수와 가장 이른 응답 마감 시각</li>
+	 *   <li>completed 상태 거래의 가장 최근 완료 시각(completed_at)</li>
+	 * </ul>
+	 */
+	@Query("""
+			select new com.keepit.clothing.repository.ClothingRentalSummaryRow(
+			    r.clothing.id,
+			    sum(case when r.status = :requested and r.expiresAt >= :now and r.startDate >= :today
+			             then 1 else 0 end),
+			    min(case when r.status = :requested and r.expiresAt >= :now and r.startDate >= :today
+			             then r.expiresAt else null end),
+			    max(case when r.status = :completed then r.completedAt else null end))
+			from Rental r
+			where r.clothing.id in :clothingIds
+			  and r.status in (:requested, :completed)
+			group by r.clothing.id
+			""")
+	List<ClothingRentalSummaryRow> summarizeRentals(@Param("clothingIds") Collection<Long> clothingIds,
+			@Param("requested") RentalStatus requested, @Param("completed") RentalStatus completed,
+			@Param("now") LocalDateTime now, @Param("today") LocalDate today);
 
 }
