@@ -58,8 +58,8 @@ import org.springframework.test.context.ActiveProfiles;
  */
 @DataJpaTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfiguration.class, JpaConfig.class, MyClothingQueryService.class, LocalFileUploader.class,
-		MyClothingQueryServiceTest.FixedClockConfig.class})
+@Import({TestcontainersConfiguration.class, JpaConfig.class, MyClothingQueryService.class, ClothingListSupport.class,
+		LocalFileUploader.class, MyClothingQueryServiceTest.FixedClockConfig.class})
 @ActiveProfiles("test")
 class MyClothingQueryServiceTest {
 
