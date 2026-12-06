@@ -150,6 +150,36 @@ public class Clothing extends BaseTimeEntity {
 		this.status = ClothingStatus.AVAILABLE;
 	}
 
+	/**
+	 * 옷 정보를 수정한다(사진·하자 여부·대여 상태·등록자는 그대로). 값은 서비스가 검증·정리한 뒤 넘긴다
+	 * (카테고리에 없는 실측은 null, 잡화는 FREE, 택배 불가면 택배비 null, 하자 없음이면 하자 설명 null).
+	 */
+	public void update(Region region, String title, String description, ClothingCategory category, ClothingSize size,
+			BigDecimal totalLength, BigDecimal shoulderWidth, BigDecimal chestWidth, BigDecimal sleeveLength,
+			BigDecimal waistWidth, BigDecimal hipWidth, BigDecimal thighWidth, BigDecimal hemWidth,
+			String defectDescription, int rentalFee, boolean deliveryAvailable, Integer deliveryFee,
+			LaundryBy laundryBy, LaundryMethod laundryMethod) {
+		this.region = region;
+		this.title = title;
+		this.description = description;
+		this.category = category;
+		this.size = size;
+		this.totalLength = totalLength;
+		this.shoulderWidth = shoulderWidth;
+		this.chestWidth = chestWidth;
+		this.sleeveLength = sleeveLength;
+		this.waistWidth = waistWidth;
+		this.hipWidth = hipWidth;
+		this.thighWidth = thighWidth;
+		this.hemWidth = hemWidth;
+		this.defectDescription = defectDescription;
+		this.rentalFee = rentalFee;
+		this.deliveryAvailable = deliveryAvailable;
+		this.deliveryFee = deliveryFee;
+		this.laundryBy = laundryBy;
+		this.laundryMethod = laundryMethod;
+	}
+
 	/** 대여 상태를 바꾼다(대여 중지·재개). 이미 같은 상태면 그대로 둔다. */
 	public void changeStatus(ClothingStatus status) {
 		this.status = status;

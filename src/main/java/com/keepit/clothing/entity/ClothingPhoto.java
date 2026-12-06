@@ -70,4 +70,9 @@ public class ClothingPhoto extends BaseTimeEntity {
 		this.deviceTakenAt = deviceTakenAt;
 	}
 
+	/** 사진 설명을 바꾼다(옷 수정). null이면 설명 없음. 사진 자체(이미지·부위·순서)는 바꾸지 않는다. */
+	public void changeDescription(String description) {
+		this.description = description;
+	}
+
 }
