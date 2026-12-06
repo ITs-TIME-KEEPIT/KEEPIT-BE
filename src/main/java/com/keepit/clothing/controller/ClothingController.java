@@ -20,6 +20,7 @@ import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -98,6 +99,20 @@ public class ClothingController {
 			@Valid @RequestBody ClothingRentalStatusRequest request) {
 		// 본인 옷인지 확인한 뒤 상태를 바꾸고, 바뀐(또는 그대로인) 현재 상태를 준다
 		return SuccessResponse.ok(clothingManageService.changeRentalStatus(userId, clothesId, request.status()));
+	}
+
+	@Operation(summary = "옷 삭제 (MYP-610)",
+			description = "등록자 본인만 삭제할 수 있다(아니면 CLOTHING_403_1). 없거나 이미 삭제된 옷은 CLOTHING_404_1. "
+					+ "수락 이후 반납 확인 전인 거래가 있으면 CLOTHING_409_1. "
+					+ "삭제하면 목록·상세에서 빠지고 새 대여 신청을 받지 않는다. 거래 내역·체크포인트의 옷 정보와 사진은 계속 보인다.")
+	@DeleteMapping("/{clothesId}")
+	public SuccessResponse<Void> delete(
+			// 로그인한 회원 id. 인증이 없거나 프로필 미완료면 보안 필터에서 먼저 401·403으로 끝난다
+			@AuthenticationPrincipal Long userId,
+			@PathVariable Long clothesId) {
+		// 본인 옷·진행 중 거래를 확인한 뒤 삭제 시각을 기록한다. 응답 data는 없다
+		clothingManageService.delete(userId, clothesId);
+		return SuccessResponse.ok();
 	}
 
 }

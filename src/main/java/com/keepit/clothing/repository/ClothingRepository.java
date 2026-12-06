@@ -3,7 +3,9 @@ package com.keepit.clothing.repository;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingStatus;
+import com.keepit.rental.entity.RentalStatus;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
@@ -52,5 +54,17 @@ public interface ClothingRepository extends JpaRepository<Clothing, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select c from Clothing c where c.id = :id")
 	Optional<Clothing> findByIdForUpdate(@Param("id") Long id);
+
+	/**
+	 * 이 옷에 주어진 상태의 대여 건이 하나라도 있는지(옷 삭제 전 진행 중 거래 확인).
+	 * 대여 파트 코드는 고치지 않고 Rental 엔티티를 직접 읽는다. 어떤 상태를 볼지는 호출하는 쪽(clothing)이 정한다.
+	 */
+	@Query("""
+			select count(r) > 0 from Rental r
+			where r.clothing.id = :clothingId
+			  and r.status in :statuses
+			""")
+	boolean existsRentalInStatuses(@Param("clothingId") Long clothingId,
+			@Param("statuses") Collection<RentalStatus> statuses);
 
 }
