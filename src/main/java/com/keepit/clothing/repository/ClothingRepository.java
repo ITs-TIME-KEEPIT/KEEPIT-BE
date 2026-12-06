@@ -20,6 +20,15 @@ import org.springframework.data.repository.query.Param;
 public interface ClothingRepository extends JpaRepository<Clothing, Long> {
 
 	/**
+	 * 프로필 올린 옷 목록(BRW-220)의 "대여 가능" 탭 조건. 반대(not)가 "대여 중지·거래 중" 탭이다.
+	 * 대여 가능 = 상태가 :availableStatus(AVAILABLE)이고 :inProgress 상태(진행 중) 거래가 없는 옷.
+	 * 기획 확인 대기 중인 피그마 기준이라, 바뀌면 이 조건만 고친다(목록·개수 쿼리가 함께 쓴다). 별칭 c는 Clothing.
+	 */
+	String AVAILABLE_TAB_CONDITION = """
+			(c.status = :availableStatus
+			 and not exists (select r.id from Rental r where r.clothing = c and r.status in :inProgress))""";
+
+	/**
 	 * 홈 목록(커서 방식). 카드에 쓰는 지역을 함께 가져와(N+1 방지) 최신 등록순(id 내림차순)으로 준다.
 	 * category가 null이면 전체, cursor가 null이면 처음부터, 아니면 cursor보다 작은 id부터 준다.
 	 * 전체 개수는 세지 않고(Slice) 다음 묶음 여부만 확인한다. Pageable은 첫 페이지(크기만)로 넘긴다.
@@ -124,5 +133,42 @@ public interface ClothingRepository extends JpaRepository<Clothing, Long> {
 	List<ClothingRentalSummaryRow> summarizeRentals(@Param("clothingIds") Collection<Long> clothingIds,
 			@Param("requested") RentalStatus requested, @Param("completed") RentalStatus completed,
 			@Param("now") LocalDateTime now, @Param("today") LocalDate today);
+
+	/**
+	 * 프로필 올린 옷 목록(커서 방식, BRW-220). 그 회원의 미삭제 옷 중 탭에 맞는 옷을 최신 등록순(id 내림차순)으로 준다.
+	 * available이 true면 대여 가능 탭, false면 대여 중지·거래 중 탭(AVAILABLE_TAB_CONDITION의 반대).
+	 * 카드에 쓰는 지역을 함께 가져온다(N+1 방지). 회원 상태는 보지 않는다(홈 목록과 같음).
+	 */
+	@Query("""
+			select c from Clothing c
+			join fetch c.region
+			where c.owner.id = :ownerId
+			  and c.deletedAt is null
+			  and (case when """ + AVAILABLE_TAB_CONDITION + """
+			   then true else false end) = :available
+			  and (:cursor is null or c.id < :cursor)
+			order by c.id desc
+			""")
+	Slice<Clothing> findOwnedInTab(@Param("ownerId") Long ownerId, @Param("available") boolean available,
+			@Param("availableStatus") ClothingStatus availableStatus,
+			@Param("inProgress") Collection<RentalStatus> inProgress,
+			@Param("cursor") Long cursor, Pageable pageable);
+
+	/**
+	 * 프로필 올린 옷 목록의 탭별 개수(목록과 같은 탭 조건). 옷이 하나도 없으면 두 값 모두 null로 온다.
+	 */
+	@Query("""
+			select new com.keepit.clothing.repository.ClothingTabCountRow(
+			    sum(case when """ + AVAILABLE_TAB_CONDITION + """
+			     then 1 else 0 end),
+			    sum(case when """ + AVAILABLE_TAB_CONDITION + """
+			     then 0 else 1 end))
+			from Clothing c
+			where c.owner.id = :ownerId
+			  and c.deletedAt is null
+			""")
+	ClothingTabCountRow countOwnedTabs(@Param("ownerId") Long ownerId,
+			@Param("availableStatus") ClothingStatus availableStatus,
+			@Param("inProgress") Collection<RentalStatus> inProgress);
 
 }
