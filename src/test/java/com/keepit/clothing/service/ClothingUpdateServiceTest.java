@@ -33,6 +33,7 @@ import com.keepit.rental.entity.TradeMethod;
 import com.keepit.user.entity.User;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -44,24 +45,40 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
  * 옷 수정(#51)을 실제 MySQL(Testcontainers)에서 확인한다.
  * 필드 전체 교체, 컬러·대여 불가 기간 교체, 사진 설명(보낸 것만), 하자 여부 고정, 지역·지난 기간 규칙(12/06 결정)을 본다.
+ * 지금 시각은 고정 Clock(2026-12-10 12:00 KST)이라, 테스트의 TODAY와 서비스의 오늘이 자정을 넘겨도 어긋나지 않는다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfiguration.class, JpaConfig.class, ClockConfig.class, ClothingManageService.class,
-		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class})
+@Import({TestcontainersConfiguration.class, JpaConfig.class, ClothingManageService.class,
+		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class,
+		ClothingUpdateServiceTest.FixedClockConfig.class})
 @ActiveProfiles("test")
 class ClothingUpdateServiceTest {
 
 	private static final int MAPO = 14;
 	private static final int OTHER_REGION = 15;
 	private static final BigDecimal LEN = new BigDecimal("60.0");
-	private static final LocalDate TODAY = LocalDate.now(ClockConfig.SEOUL);
+	private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 10, 12, 0);
+	private static final LocalDate TODAY = NOW.toLocalDate();
+
+	/** 서비스에 넣는 고정 Clock. TODAY와 같은 시각에서 나온다. */
+	@TestConfiguration
+	static class FixedClockConfig {
+
+		@Bean
+		Clock clock() {
+			return Clock.fixed(NOW.atZone(ClockConfig.SEOUL).toInstant(), ClockConfig.SEOUL);
+		}
+
+	}
 
 	@Autowired
 	private TestEntityManager em;
