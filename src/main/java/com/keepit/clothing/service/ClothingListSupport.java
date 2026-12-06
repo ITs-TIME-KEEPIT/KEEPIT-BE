@@ -40,11 +40,10 @@ class ClothingListSupport {
 	/**
 	 * 옷마다 진행 중 거래(수락 이후 반납 확인 전) 기간 전부를 시작일 순으로 묶는다. 거래가 없는 옷은 맵에 없다.
 	 * 한 옷에 기간이 겹치지 않는 진행 중 거래가 여러 건 있을 수 있다(대여 파트는 기간 겹침만 막는다).
-	 * TODO: #51 병합 후 상태 상수를 ClothingRentalStatuses.IN_PROGRESS로 옮긴다(12/06 결정 5).
 	 */
 	Map<Long, List<InProgressRental>> inProgressRentals(List<Long> clothingIds) {
 		// 쿼리가 옷 id, 시작일 순으로 주므로 묶은 목록도 시작일 순이다
-		return clothingRepository.findRentalPeriods(clothingIds, ClothingManageService.IN_PROGRESS_RENTAL_STATUSES)
+		return clothingRepository.findRentalPeriods(clothingIds, ClothingRentalStatuses.IN_PROGRESS)
 				.stream()
 				.collect(Collectors.groupingBy(ClothingRentalPeriodRow::clothingId,
 						Collectors.mapping(row -> new InProgressRental(row.startDate(), row.endDate()),

@@ -29,12 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class UserClothingQueryService {
 
-	/**
-	 * 탭 조건(ClothingRepository.AVAILABLE_TAB_CONDITION)에 넣는 값. 대여 가능 탭의 옷 상태와 진행 중 거래 상태.
-	 * TODO: #51 병합 후 진행 중 상태 상수를 ClothingRentalStatuses.IN_PROGRESS로 옮긴다(12/06 결정 5).
-	 */
+	/** 탭 조건(ClothingRepository.AVAILABLE_TAB_CONDITION)에 넣는 값. 대여 가능 탭의 옷 상태와 진행 중 거래 상태. */
 	private static final ClothingStatus AVAILABLE_STATUS = ClothingStatus.AVAILABLE;
-	private static final Set<RentalStatus> IN_PROGRESS = ClothingManageService.IN_PROGRESS_RENTAL_STATUSES;
+	private static final Set<RentalStatus> IN_PROGRESS = ClothingRentalStatuses.IN_PROGRESS;
 
 	private final ClothingRepository clothingRepository;
 	private final ClothingListSupport listSupport;
