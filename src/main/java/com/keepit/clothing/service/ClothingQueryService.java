@@ -79,9 +79,11 @@ public class ClothingQueryService {
 				.orElseThrow(() -> new ClothingException(ClothingErrorCode.CLOTHING_NOT_FOUND));
 		Long id = clothing.getId();
 
+		// 사진: 옷 사진 id·설명과 함께 key를 접근 URL로 바꿔 내려준다
 		List<ClothingDetailResponse.Photo> photos = photoRepository.findAllOfClothing(id).stream()
-				.map(photo -> new ClothingDetailResponse.Photo(photo.getPhotoPart(), photo.getSortOrder(),
-						fileUploader.getUrl(photo.getImageKey()), photo.getServerReceivedAt()))
+				.map(photo -> new ClothingDetailResponse.Photo(photo.getId(), photo.getPhotoPart(),
+						photo.getSortOrder(), fileUploader.getUrl(photo.getImageKey()), photo.getDescription(),
+						photo.getServerReceivedAt()))
 				.toList();
 		List<Color> colors = colorRepository.findAllOfClothing(id).stream()
 				.map(ClothingColor::getColor)

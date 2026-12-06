@@ -53,11 +53,17 @@ public record ClothingDetailResponse(
 	) {
 	}
 
-	/** 사진은 sortOrder, 등록 순으로 정렬돼 있다. serverReceivedAt은 서버가 사진을 받은 KST 시각. */
+	/**
+	 * 사진은 sortOrder, 등록 순으로 정렬돼 있다. serverReceivedAt은 서버가 사진을 받은 KST 시각.
+	 * photoId는 옷 사진(clothing_photos) id로, 등록 때 보낸 imageId와 다른 값이다(수정 때 사진을 가리키는 용도).
+	 * description은 사진별 설명이고, 없으면 null.
+	 */
 	public record Photo(
+			Long photoId,
 			PhotoPart photoPart,
 			int sortOrder,
 			String imageUrl,
+			String description,
 			LocalDateTime serverReceivedAt
 	) {
 	}

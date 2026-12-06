@@ -293,8 +293,10 @@ class ClothingControllerTest {
 				List.of(Color.NAVY), false, null, new RegionResponse(14, "서울", "마포구"), 25000, false, null,
 				LaundryBy.BORROWER, LaundryMethod.DRY_CLEAN,
 				List.of(new ClothingDetailResponse.UnavailablePeriod(LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 26))),
-				List.of(new ClothingDetailResponse.Photo(PhotoPart.FRONT, 0, "/local-images/clothes/a.jpg",
-						LocalDateTime.of(2026, 11, 19, 21, 40, 3, 512004000))),
+				List.of(new ClothingDetailResponse.Photo(7L, PhotoPart.FRONT, 0, "/local-images/clothes/a.jpg",
+						"앞면 단추가 살짝 헐거워요", LocalDateTime.of(2026, 11, 19, 21, 40, 3, 512004000)),
+						new ClothingDetailResponse.Photo(8L, PhotoPart.BACK, 1, "/local-images/clothes/b.jpg",
+								null, LocalDateTime.of(2026, 11, 19, 21, 40, 5))),
 				new ClothingDetailResponse.Owner(1L, "옷장주인", null),
 				LocalDateTime.of(2026, 11, 19, 21, 49, 22));
 		when(clothingQueryService.getDetail(42L)).thenReturn(detail);
@@ -308,6 +310,9 @@ class ClothingControllerTest {
 				.andExpect(jsonPath("$.data.measurement.hemWidth").doesNotExist())
 				.andExpect(jsonPath("$.data.unavailablePeriods[0].startDate").value("2026-12-24"))
 				.andExpect(jsonPath("$.data.photos[0].serverReceivedAt").value("2026-11-19T21:40:03.512004"))
+				.andExpect(jsonPath("$.data.photos[0].photoId").value(7))
+				.andExpect(jsonPath("$.data.photos[0].description").value("앞면 단추가 살짝 헐거워요"))
+				.andExpect(jsonPath("$.data.photos[1].description").value(nullValue()))
 				.andExpect(jsonPath("$.data.owner.nickname").value("옷장주인"))
 				.andExpect(jsonPath("$.data.createdAt").value("2026-11-19T21:49:22"));
 	}
