@@ -342,4 +342,67 @@ class ClothingCreateValidatorTest {
 		}
 	}
 
+	@Nested
+	@DisplayName("수정용 필드 검증(validateFields)")
+	class 수정용_필드_검증 {
+
+		private void assertFieldsValid(Req req, boolean hasDefect) {
+			assertThatCode(() -> ClothingCreateValidator.validateFields(req.build(), hasDefect,
+					req.build().unavailablePeriodsOrEmpty(), TODAY)).doesNotThrowAnyException();
+		}
+
+		private void assertFieldsError(Req req, boolean hasDefect, ClothingErrorCode expected) {
+			assertThatThrownBy(() -> ClothingCreateValidator.validateFields(req.build(), hasDefect,
+					req.build().unavailablePeriodsOrEmpty(), TODAY))
+					.isInstanceOf(ClothingException.class)
+					.extracting("responseCode").isEqualTo(expected);
+		}
+
+		@Test
+		@DisplayName("사진 구성은 보지 않는다(사진이 없어도 통과)")
+		void 사진은_검사하지_않음() {
+			Req req = new Req();
+			req.photos = new ArrayList<>(List.of(photo(1, PhotoPart.FRONT, 0)));
+			assertFieldsValid(req, false);
+		}
+
+		@Test
+		@DisplayName("하자 설명 필수 여부는 요청이 아니라 넘겨받은(저장된) 하자 여부로 본다")
+		void 저장된_하자_여부_기준() {
+			Req req = new Req();
+			req.hasDefect = false;
+			req.defectDescription = null;
+			assertFieldsError(req, true, ClothingErrorCode.DEFECT_DESCRIPTION_REQUIRED);
+
+			Req noDefect = new Req();
+			noDefect.hasDefect = true;
+			noDefect.defectDescription = null;
+			assertFieldsValid(noDefect, false);
+		}
+
+		@Test
+		@DisplayName("사이즈·실측·컬러·택배·기간 규칙은 등록과 같다")
+		void 등록과_같은_필드_규칙() {
+			Req size = new Req();
+			size.size = null;
+			assertFieldsError(size, false, ClothingErrorCode.SIZE_REQUIRED);
+
+			Req measurement = new Req();
+			measurement.measurement = null;
+			assertFieldsError(measurement, false, ClothingErrorCode.REQUIRED_MEASUREMENT_MISSING);
+
+			Req color = new Req();
+			color.colors = List.of(Color.NAVY, Color.NAVY);
+			assertFieldsError(color, false, ClothingErrorCode.DUPLICATE_COLOR);
+
+			Req delivery = new Req();
+			delivery.deliveryAvailable = true;
+			assertFieldsError(delivery, false, ClothingErrorCode.DELIVERY_FEE_REQUIRED);
+
+			Req period = new Req();
+			period.periods = List.of(new UnavailablePeriodRequest(TODAY.plusDays(5), TODAY.plusDays(3)));
+			assertFieldsError(period, false, ClothingErrorCode.INVALID_UNAVAILABLE_PERIOD);
+		}
+	}
+
 }

@@ -6,6 +6,7 @@ import com.keepit.clothing.dto.ClothingIdResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
 import com.keepit.clothing.dto.ClothingRentalStatusRequest;
 import com.keepit.clothing.dto.ClothingRentalStatusResponse;
+import com.keepit.clothing.dto.ClothingUpdateRequest;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.service.ClothingManageService;
 import com.keepit.clothing.service.ClothingQueryService;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -85,6 +87,23 @@ public class ClothingController {
 	@GetMapping("/{clothesId}")
 	public SuccessResponse<ClothingDetailResponse> getDetail(@PathVariable Long clothesId) {
 		return SuccessResponse.ok(clothingQueryService.getDetail(clothesId));
+	}
+
+	@Operation(summary = "옷 수정 (MYP-610, REG-320)",
+			description = "등록자 본인만 수정할 수 있다(아니면 CLOTHING_403_1). 없거나 삭제된 옷은 CLOTHING_404_1. "
+					+ "사진을 뺀 등록 필드는 전체 교체하고 규칙은 등록과 같다. 진행 중 거래가 있어도 수정할 수 있다. "
+					+ "하자 여부(hasDefect)는 받지 않는다(바꿀 수 없음). 하자 설명은 하자 있음인 옷만 저장한다. "
+					+ "photos에는 설명을 바꿀 사진만 보낸다(photoId는 상세의 photos[].photoId, 빈 값이면 설명 삭제). "
+					+ "보내지 않은 사진의 설명은 그대로다. 종료일이 오늘 이전인 대여 불가 기간은 서버가 빼고 저장한다. "
+					+ "지역은 바꿀 때만 열린 지역인지 확인한다.")
+	@PutMapping("/{clothesId}")
+	public SuccessResponse<ClothingIdResponse> update(
+			// 로그인한 회원 id. 인증이 없거나 프로필 미완료면 보안 필터에서 먼저 401·403으로 끝난다
+			@AuthenticationPrincipal Long userId,
+			@PathVariable Long clothesId,
+			@Valid @RequestBody ClothingUpdateRequest request) {
+		// 본인 옷인지 확인한 뒤 등록과 같은 규칙으로 검증해 바꾸고, 옷 id를 준다(화면은 상세를 다시 조회)
+		return SuccessResponse.ok(clothingManageService.update(userId, clothesId, request));
 	}
 
 	@Operation(summary = "옷 대여 중지·재개 (MYP-610)",
