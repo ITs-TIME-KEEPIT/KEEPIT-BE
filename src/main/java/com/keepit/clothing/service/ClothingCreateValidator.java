@@ -1,6 +1,7 @@
 package com.keepit.clothing.service;
 
 import com.keepit.clothing.dto.ClothingCreateRequest;
+import com.keepit.clothing.dto.ClothingFieldsRequest;
 import com.keepit.clothing.dto.ClothingPhotoRequest;
 import com.keepit.clothing.dto.MeasurementRequest;
 import com.keepit.clothing.dto.UnavailablePeriodRequest;
@@ -20,8 +21,9 @@ import java.util.function.Function;
 import org.springframework.util.StringUtils;
 
 /**
- * 옷 등록의 필드 간 규칙(Bean Validation으로 표현하기 어려운 규칙)과, 저장 전에 값을 맞추는 규칙.
- * DB를 쓰지 않으므로 지역·이미지 소유 확인은 ClothingService가 한다.
+ * 옷 등록·수정의 필드 간 규칙(Bean Validation으로 표현하기 어려운 규칙)과, 저장 전에 값을 맞추는 규칙.
+ * 사진 구성 규칙은 등록에만 쓴다(수정은 사진을 바꾸지 않음). 하자 여부는 등록은 요청 값, 수정은 저장된 값으로 본다.
+ * DB를 쓰지 않으므로 지역·이미지·사진 소유 확인은 서비스가 한다.
  */
 public final class ClothingCreateValidator {
 
@@ -60,13 +62,32 @@ public final class ClothingCreateValidator {
 	 * @param today KST 기준 오늘 (대여 불가 기간 종료일 확인용)
 	 */
 	public static void validate(ClothingCreateRequest request, LocalDate today) {
+		// 검사 순서는 그대로 둔다(여러 규칙이 어긋날 때 먼저 나오는 에러가 바뀌지 않게)
 		validateSize(request);
 		validateMeasurement(request);
 		validateColors(request);
 		validatePhotos(request);
-		validateDefectDescription(request);
+		validateDefectDescription(request.hasDefect(), request);
 		validateDelivery(request);
 		validateUnavailablePeriods(request.unavailablePeriodsOrEmpty(), today);
+	}
+
+	/**
+	 * 수정용: 사진을 뺀 필드 간 규칙만 검사한다. 어긋나면 ClothingException.
+	 *
+	 * @param hasDefect 저장된 하자 여부(수정에서는 바꿀 수 없음)
+	 * @param periods   저장할 대여 불가 기간(지난 기간은 호출하는 쪽에서 미리 뺀다)
+	 * @param today     KST 기준 오늘
+	 */
+	public static void validateFields(ClothingFieldsRequest request, boolean hasDefect,
+			List<UnavailablePeriodRequest> periods, LocalDate today) {
+		// 등록과 같은 순서에서 사진 검사만 빠진다
+		validateSize(request);
+		validateMeasurement(request);
+		validateColors(request);
+		validateDefectDescription(hasDefect, request);
+		validateDelivery(request);
+		validateUnavailablePeriods(periods, today);
 	}
 
 	/**
@@ -98,13 +119,13 @@ public final class ClothingCreateValidator {
 				.toList();
 	}
 
-	private static void validateSize(ClothingCreateRequest request) {
+	private static void validateSize(ClothingFieldsRequest request) {
 		if (request.category() != ClothingCategory.ACC && request.size() == null) {
 			throw new ClothingException(ClothingErrorCode.SIZE_REQUIRED);
 		}
 	}
 
-	private static void validateMeasurement(ClothingCreateRequest request) {
+	private static void validateMeasurement(ClothingFieldsRequest request) {
 		MeasurementRequest measurement = request.measurementOrEmpty();
 		boolean missing = REQUIRED_MEASUREMENTS.get(request.category()).stream()
 				.anyMatch(field -> field.valueOf(measurement) == null);
@@ -113,7 +134,7 @@ public final class ClothingCreateValidator {
 		}
 	}
 
-	private static void validateColors(ClothingCreateRequest request) {
+	private static void validateColors(ClothingFieldsRequest request) {
 		if (new HashSet<>(request.colors()).size() != request.colors().size()) {
 			throw new ClothingException(ClothingErrorCode.DUPLICATE_COLOR);
 		}
@@ -144,13 +165,13 @@ public final class ClothingCreateValidator {
 		}
 	}
 
-	private static void validateDefectDescription(ClothingCreateRequest request) {
-		if (request.hasDefect() && !StringUtils.hasText(request.defectDescription())) {
+	private static void validateDefectDescription(boolean hasDefect, ClothingFieldsRequest request) {
+		if (hasDefect && !StringUtils.hasText(request.defectDescription())) {
 			throw new ClothingException(ClothingErrorCode.DEFECT_DESCRIPTION_REQUIRED);
 		}
 	}
 
-	private static void validateDelivery(ClothingCreateRequest request) {
+	private static void validateDelivery(ClothingFieldsRequest request) {
 		if (!request.deliveryAvailable()) {
 			return;
 		}
