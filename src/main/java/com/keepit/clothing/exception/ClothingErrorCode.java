@@ -26,6 +26,8 @@ public enum ClothingErrorCode implements BaseResponseCode {
 	UNUSABLE_IMAGE("CLOTHING_400_11", HttpStatus.BAD_REQUEST, "사용할 수 없는 사진이 포함되어 있습니다."),
 	REGION_NOT_SELECTABLE("CLOTHING_400_12", HttpStatus.BAD_REQUEST, "선택할 수 없는 지역입니다."),
 
+	NOT_CLOTHING_OWNER("CLOTHING_403_1", HttpStatus.FORBIDDEN, "본인이 등록한 옷만 변경할 수 있습니다."),
+
 	CLOTHING_NOT_FOUND("CLOTHING_404_1", HttpStatus.NOT_FOUND, "옷을 찾을 수 없습니다.");
 
 	private final String code;

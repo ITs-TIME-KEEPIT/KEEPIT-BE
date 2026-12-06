@@ -150,4 +150,14 @@ public class Clothing extends BaseTimeEntity {
 		this.status = ClothingStatus.AVAILABLE;
 	}
 
+	/** 대여 상태를 바꾼다(대여 중지·재개). 이미 같은 상태면 그대로 둔다. */
+	public void changeStatus(ClothingStatus status) {
+		this.status = status;
+	}
+
+	/** 삭제(soft delete)된 옷인지. */
+	public boolean isDeleted() {
+		return deletedAt != null;
+	}
+
 }

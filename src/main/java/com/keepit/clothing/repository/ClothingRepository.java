@@ -3,10 +3,12 @@ package com.keepit.clothing.repository;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingStatus;
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -41,5 +43,14 @@ public interface ClothingRepository extends JpaRepository<Clothing, Long> {
 			  and c.deletedAt is null
 			""")
 	Optional<Clothing> findDetail(@Param("id") Long id);
+
+	/**
+	 * 옷 행 하나를 SELECT ... FOR UPDATE로 잠근다. 대여 파트(RentalSupportRepository.findClothingForUpdate)와
+	 * 같은 PK 기준 잠금이라, 대여 신청·수락과 옷 상태 변경이 같은 옷에서 동시에 일어나면 한쪽이 기다린다.
+	 * 지역·등록자 행까지 잠그지 않도록 join fetch는 쓰지 않고, 삭제 여부는 잠근 뒤 호출하는 쪽에서 확인한다.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select c from Clothing c where c.id = :id")
+	Optional<Clothing> findByIdForUpdate(@Param("id") Long id);
 
 }
