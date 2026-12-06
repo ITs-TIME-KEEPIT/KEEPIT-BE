@@ -4,7 +4,10 @@ import com.keepit.clothing.dto.ClothingCreateRequest;
 import com.keepit.clothing.dto.ClothingDetailResponse;
 import com.keepit.clothing.dto.ClothingIdResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
+import com.keepit.clothing.dto.ClothingRentalStatusRequest;
+import com.keepit.clothing.dto.ClothingRentalStatusResponse;
 import com.keepit.clothing.entity.ClothingCategory;
+import com.keepit.clothing.service.ClothingManageService;
 import com.keepit.clothing.service.ClothingQueryService;
 import com.keepit.clothing.service.ClothingService;
 import com.keepit.global.response.SuccessResponse;
@@ -18,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,11 +30,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 옷 등록·조회 API (REG-320·330·340, BRW-201, BRW-210 / API 명세 13·14·18번).
+ * 옷 등록·조회·관리 API (REG-320·330·340, BRW-201, BRW-210, MYP-610 / API 명세 13·14·18번).
  * 등록자는 액세스 토큰으로 인증된 회원이다(JWT 필터가 principal에 회원 id를 넣는다).
  * 응답의 시각은 모두 KST이고, 이미지는 URL로 준다(S3에서는 presigned 10분 유효).
  */
-@Tag(name = "Clothing", description = "옷 등록·조회")
+@Tag(name = "Clothing", description = "옷 등록·조회·관리")
 @RestController
 @RequestMapping("/api/v1/clothes")
 @RequiredArgsConstructor
@@ -38,6 +42,7 @@ public class ClothingController {
 
 	private final ClothingService clothingService;
 	private final ClothingQueryService clothingQueryService;
+	private final ClothingManageService clothingManageService;
 
 	@Operation(summary = "옷 등록 (REG-320, REG-330, REG-340)",
 			description = "먼저 이미지 업로드 API로 받은 imageId를 photos에 담아 보낸다. "
@@ -79,6 +84,20 @@ public class ClothingController {
 	@GetMapping("/{clothesId}")
 	public SuccessResponse<ClothingDetailResponse> getDetail(@PathVariable Long clothesId) {
 		return SuccessResponse.ok(clothingQueryService.getDetail(clothesId));
+	}
+
+	@Operation(summary = "옷 대여 중지·재개 (MYP-610)",
+			description = "등록자 본인만 바꿀 수 있다(아니면 CLOTHING_403_1). 없거나 삭제된 옷은 CLOTHING_404_1. "
+					+ "PAUSED면 홈 목록에서 빠지고 새 대여 신청을 받지 않으며, 상세는 계속 조회된다. "
+					+ "이미 수락된 거래는 그대로 진행된다. 이미 같은 상태여도 성공으로 처리한다.")
+	@PatchMapping("/{clothesId}/rental-status")
+	public SuccessResponse<ClothingRentalStatusResponse> changeRentalStatus(
+			// 로그인한 회원 id. 인증이 없거나 프로필 미완료면 보안 필터에서 먼저 401·403으로 끝난다
+			@AuthenticationPrincipal Long userId,
+			@PathVariable Long clothesId,
+			@Valid @RequestBody ClothingRentalStatusRequest request) {
+		// 본인 옷인지 확인한 뒤 상태를 바꾸고, 바뀐(또는 그대로인) 현재 상태를 준다
+		return SuccessResponse.ok(clothingManageService.changeRentalStatus(userId, clothesId, request.status()));
 	}
 
 }
