@@ -276,9 +276,9 @@ class ClothingManageServiceTest {
 	}
 
 	@Test
-	@DisplayName("서비스의 진행 중 거래 상태 상수가 기대값(수락~반납 확인 전)과 같다")
+	@DisplayName("진행 중 거래 상태 상수가 기대값(수락~반납 확인 전)과 같다")
 	void 진행_중_상태_상수() {
-		assertThat(ClothingManageService.IN_PROGRESS_RENTAL_STATUSES).isEqualTo(EXPECTED_BLOCKING);
+		assertThat(ClothingRentalStatuses.IN_PROGRESS).isEqualTo(EXPECTED_BLOCKING);
 	}
 
 	@ParameterizedTest

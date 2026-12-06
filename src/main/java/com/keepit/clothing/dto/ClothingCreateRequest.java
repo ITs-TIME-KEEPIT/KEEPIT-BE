@@ -18,6 +18,7 @@ import java.util.List;
  * 단일 필드 규칙은 여기서 Bean Validation(GLOBAL_400_2)으로 검사하고,
  * 필드 간 규칙(카테고리별 실측, 사진 구성, 하자·택배·기간)은 ClothingCreateValidator가 검사한다.
  * 서버 검증은 기획 확정 전까지 디자인보다 넓게 둔다(제목 2~30자, 대여 불가 기간 선택·여러 구간).
+ * 사진·하자 여부를 뺀 필드는 수정 요청과 같아서 ClothingFieldsRequest로 묶어 검증을 같이 쓴다.
  */
 public record ClothingCreateRequest(
 		@NotBlank(message = "제목을 입력해 주세요.")
@@ -71,14 +72,5 @@ public record ClothingCreateRequest(
 		@NotEmpty(message = "사진을 등록해 주세요.")
 		@Valid
 		List<@NotNull(message = "사진을 선택해 주세요.") ClothingPhotoRequest> photos
-) {
-
-	public MeasurementRequest measurementOrEmpty() {
-		return measurement == null ? MeasurementRequest.EMPTY : measurement;
-	}
-
-	public List<UnavailablePeriodRequest> unavailablePeriodsOrEmpty() {
-		return unavailablePeriods == null ? List.of() : unavailablePeriods;
-	}
-
+) implements ClothingFieldsRequest {
 }

@@ -13,13 +13,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.clothing.dto.ClothingCreateRequest;
 import com.keepit.clothing.dto.ClothingDetailResponse;
+import com.keepit.clothing.dto.ClothingIdResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
 import com.keepit.clothing.dto.ClothingRentalStatusResponse;
+import com.keepit.clothing.dto.ClothingUpdateRequest;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingSize;
@@ -455,6 +458,113 @@ class ClothingControllerTest {
 				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
 
 		verifyNoInteractions(clothingManageService);
+	}
+
+	/** 옷 수정 요청 본문. 하자 여부(hasDefect)를 넣어도 받지 않는 필드라 무시된다. */
+	private static final String VALID_UPDATE_BODY = """
+			{
+			  "title": "수정한 원피스",
+			  "description": "두 번 입었어요",
+			  "category": "DRESS",
+			  "size": "M",
+			  "colors": ["NAVY", "BLACK"],
+			  "measurement": {"totalLength": 105.0},
+			  "hasDefect": false,
+			  "defectDescription": "밑단 안쪽 올 풀림",
+			  "regionId": 14,
+			  "rentalFee": 27000,
+			  "deliveryAvailable": false,
+			  "laundryBy": "BORROWER",
+			  "unavailablePeriods": [{"startDate": "2026-12-24", "endDate": "2026-12-26"}],
+			  "photos": [{"photoId": 301, "description": "앞면 보풀"}]
+			}
+			""";
+
+	private org.springframework.test.web.servlet.ResultActions putUpdate(String clothesId, String body)
+			throws Exception {
+		return mockMvc.perform(put(URL + "/" + clothesId).contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	@Test
+	@DisplayName("옷 수정에 성공하면 200과 clothesId를 주고, 토큰의 회원·요청 값으로 서비스를 부른다(hasDefect는 무시)")
+	void 옷_수정_성공() throws Exception {
+		when(clothingManageService.update(eq(LOGIN_USER_ID), eq(42L), any(ClothingUpdateRequest.class)))
+				.thenReturn(new ClothingIdResponse(42L));
+
+		putUpdate("42", VALID_UPDATE_BODY)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data.clothesId").value(42));
+
+		verify(clothingManageService).update(eq(LOGIN_USER_ID), eq(42L), argThat(request ->
+				request.title().equals("수정한 원피스")
+						&& request.colors().size() == 2
+						&& request.photos().size() == 1
+						&& request.photos().get(0).photoId() == 301L
+						&& "앞면 보풀".equals(request.photos().get(0).description())));
+	}
+
+	@Test
+	@DisplayName("photos를 보내지 않아도 된다(사진 설명은 그대로)")
+	void 옷_수정_사진_생략() throws Exception {
+		when(clothingManageService.update(eq(LOGIN_USER_ID), eq(42L), any(ClothingUpdateRequest.class)))
+				.thenReturn(new ClothingIdResponse(42L));
+
+		putUpdate("42", VALID_UPDATE_BODY.replace(",\n  \"photos\": [{\"photoId\": 301, \"description\": \"앞면 보풀\"}]", ""))
+				.andExpect(status().isOk());
+
+		verify(clothingManageService).update(eq(LOGIN_USER_ID), eq(42L),
+				argThat(request -> request.photos() == null && request.photosOrEmpty().isEmpty()));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@CsvSource(delimiter = '|', value = {
+			"제목 1자|\"title\": \"수정한 원피스\"|\"title\": \"수\"|제목 길이가 올바르지 않습니다.",
+			"카테고리 없음|\"category\": \"DRESS\"|\"category\": null|카테고리를 선택해 주세요.",
+			"컬러 3개|\"colors\": [\"NAVY\", \"BLACK\"]|\"colors\": [\"NAVY\", \"BLACK\", \"WHITE\"]|컬러 개수가 올바르지 않습니다.",
+			"사진 id 없음|\"photoId\": 301|\"photoId\": null|사진을 선택해 주세요."})
+	@DisplayName("단일 필드 규칙은 등록과 같은 문구의 GLOBAL_400_2")
+	void 옷_수정_필드_검증(String name, String from, String to, String message) throws Exception {
+		putUpdate("42", VALID_UPDATE_BODY.replace(from, to))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"))
+				.andExpect(jsonPath("$.message").value(message));
+
+		verifyNoInteractions(clothingManageService);
+	}
+
+	@Test
+	@DisplayName("사진 설명이 100자를 넘으면 GLOBAL_400_2")
+	void 옷_수정_사진_설명_길이() throws Exception {
+		putUpdate("42", VALID_UPDATE_BODY.replace("앞면 보풀", "가".repeat(101)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"))
+				.andExpect(jsonPath("$.message").value("사진 설명 길이가 올바르지 않습니다."));
+
+		verifyNoInteractions(clothingManageService);
+	}
+
+	@Test
+	@DisplayName("수정할 옷 id가 숫자가 아니면 GLOBAL_400_3")
+	void 옷_수정_잘못된_id() throws Exception {
+		putUpdate("abc", VALID_UPDATE_BODY)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+
+		verifyNoInteractions(clothingManageService);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@CsvSource({"NOT_CLOTHING_OWNER, 403, CLOTHING_403_1", "CLOTHING_NOT_FOUND, 404, CLOTHING_404_1",
+			"UNUSABLE_IMAGE, 400, CLOTHING_400_11"})
+	@DisplayName("남의 옷 403, 없거나 삭제된 옷 404, 이 옷의 사진이 아니면 400 CLOTHING_400_11")
+	void 옷_수정_실패(ClothingErrorCode errorCode, int httpStatus, String code) throws Exception {
+		when(clothingManageService.update(eq(LOGIN_USER_ID), eq(42L), any(ClothingUpdateRequest.class)))
+				.thenThrow(new ClothingException(errorCode));
+
+		putUpdate("42", VALID_UPDATE_BODY)
+				.andExpect(status().is(httpStatus))
+				.andExpect(jsonPath("$.code").value(code));
 	}
 
 }
