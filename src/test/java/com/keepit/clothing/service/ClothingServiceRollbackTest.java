@@ -108,9 +108,9 @@ class ClothingServiceRollbackTest {
 		return new ClothingCreateRequest("롤백 확인 셔츠", null, ClothingCategory.TOP, ClothingSize.M, List.of(Color.NAVY),
 				new MeasurementRequest(new BigDecimal("60.0"), null, null, null, null, null, null, null),
 				false, null, regionId, 10000, false, null, LaundryBy.BORROWER, null, null,
-				List.of(new ClothingPhotoRequest(imageIds.get(0), PhotoPart.FRONT, 0),
-						new ClothingPhotoRequest(imageIds.get(1), PhotoPart.BACK, 1),
-						new ClothingPhotoRequest(imageIds.get(2), PhotoPart.LABEL, 2)));
+				List.of(new ClothingPhotoRequest(imageIds.get(0), PhotoPart.FRONT, 0, null),
+						new ClothingPhotoRequest(imageIds.get(1), PhotoPart.BACK, 1, null),
+						new ClothingPhotoRequest(imageIds.get(2), PhotoPart.LABEL, 2, null)));
 	}
 
 	private List<Boolean> linkedFlags() {

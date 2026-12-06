@@ -78,9 +78,13 @@ class ClothingQueryServiceTest {
 		return clothing;
 	}
 
-	private void photo(Clothing clothing, PhotoPart part, int sortOrder, String key) {
-		em.persist(ClothingPhoto.builder().clothing(clothing).photoPart(part).imageKey(key)
-				.sortOrder(sortOrder).serverReceivedAt(BASE).build());
+	private ClothingPhoto photo(Clothing clothing, PhotoPart part, int sortOrder, String key) {
+		return photo(clothing, part, sortOrder, key, null);
+	}
+
+	private ClothingPhoto photo(Clothing clothing, PhotoPart part, int sortOrder, String key, String description) {
+		return em.persist(ClothingPhoto.builder().clothing(clothing).photoPart(part).imageKey(key)
+				.sortOrder(sortOrder).description(description).serverReceivedAt(BASE).build());
 	}
 
 	private void nativeUpdate(String sql, Object... params) {
@@ -225,7 +229,7 @@ class ClothingQueryServiceTest {
 		em.persist(ClothingUnavailablePeriod.builder().clothing(dress)
 				.startDate(LocalDate.of(2026, 12, 24)).endDate(LocalDate.of(2026, 12, 26)).build());
 		photo(dress, PhotoPart.DEFECT, 3, "clothes/defect.jpg");
-		photo(dress, PhotoPart.FRONT, 0, "clothes/front.jpg");
+		ClothingPhoto front = photo(dress, PhotoPart.FRONT, 0, "clothes/front.jpg", "앞면 단추가 살짝 헐거워요");
 		photo(dress, PhotoPart.BACK, 1, "clothes/back.jpg");
 		photo(dress, PhotoPart.LABEL, 1, "clothes/label.jpg");
 		em.flush();
@@ -259,6 +263,9 @@ class ClothingQueryServiceTest {
 				.containsExactly(PhotoPart.FRONT, PhotoPart.BACK, PhotoPart.LABEL, PhotoPart.DEFECT);
 		assertThat(detail.photos().get(0).imageUrl()).isEqualTo("/local-images/clothes/front.jpg");
 		assertThat(detail.photos().get(0).serverReceivedAt()).isEqualTo(BASE);
+		assertThat(detail.photos().get(0).photoId()).as("옷 사진 id").isEqualTo(front.getId());
+		assertThat(detail.photos()).extracting(ClothingDetailResponse.Photo::description)
+				.as("설명이 없는 사진은 null").containsExactly("앞면 단추가 살짝 헐거워요", null, null, null);
 		assertThat(detail.owner()).isEqualTo(new ClothingDetailResponse.Owner(profileOwner.getId(), "프로필있음",
 				"/local-images/profiles/me.jpg"));
 		assertThat(detail.createdAt()).isEqualTo(BASE);

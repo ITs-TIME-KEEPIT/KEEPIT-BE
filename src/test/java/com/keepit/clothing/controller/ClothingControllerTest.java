@@ -2,6 +2,7 @@ package com.keepit.clothing.controller;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -192,6 +193,35 @@ class ClothingControllerTest {
 	}
 
 	@Test
+	@DisplayName("사진 설명(100자 이하)은 서비스까지 그대로 전달하고, 설명이 없는 사진도 받는다")
+	void 사진_설명_전달() throws Exception {
+		when(clothingService.register(eq(LOGIN_USER_ID), any(ClothingCreateRequest.class))).thenReturn(42L);
+		String description = "가".repeat(100);
+
+		postBody(VALID_BODY.replace("{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0}",
+						"{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0, \"description\": \""
+								+ description + "\"}"))
+				.andExpect(status().isCreated());
+
+		verify(clothingService).register(eq(LOGIN_USER_ID), argThat(request ->
+				description.equals(request.photos().get(0).description())
+						&& request.photos().get(1).description() == null));
+	}
+
+	@Test
+	@DisplayName("사진 설명이 100자를 넘으면 서비스까지 가지 않고 GLOBAL_400_2")
+	void 사진_설명_길이() throws Exception {
+		postBody(VALID_BODY.replace("{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0}",
+						"{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0, \"description\": \""
+								+ "가".repeat(101) + "\"}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"))
+				.andExpect(jsonPath("$.message").value("사진 설명 길이가 올바르지 않습니다."));
+
+		verifyNoInteractions(clothingService);
+	}
+
+	@Test
 	@DisplayName("없는 카테고리 값이면 GLOBAL_400_2")
 	void 잘못된_enum() throws Exception {
 		postBody(VALID_BODY.replace("\"DRESS\"", "\"SHOES\""))
@@ -263,8 +293,10 @@ class ClothingControllerTest {
 				List.of(Color.NAVY), false, null, new RegionResponse(14, "서울", "마포구"), 25000, false, null,
 				LaundryBy.BORROWER, LaundryMethod.DRY_CLEAN,
 				List.of(new ClothingDetailResponse.UnavailablePeriod(LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 26))),
-				List.of(new ClothingDetailResponse.Photo(PhotoPart.FRONT, 0, "/local-images/clothes/a.jpg",
-						LocalDateTime.of(2026, 11, 19, 21, 40, 3, 512004000))),
+				List.of(new ClothingDetailResponse.Photo(7L, PhotoPart.FRONT, 0, "/local-images/clothes/a.jpg",
+						"앞면 단추가 살짝 헐거워요", LocalDateTime.of(2026, 11, 19, 21, 40, 3, 512004000)),
+						new ClothingDetailResponse.Photo(8L, PhotoPart.BACK, 1, "/local-images/clothes/b.jpg",
+								null, LocalDateTime.of(2026, 11, 19, 21, 40, 5))),
 				new ClothingDetailResponse.Owner(1L, "옷장주인", null),
 				LocalDateTime.of(2026, 11, 19, 21, 49, 22));
 		when(clothingQueryService.getDetail(42L)).thenReturn(detail);
@@ -278,6 +310,9 @@ class ClothingControllerTest {
 				.andExpect(jsonPath("$.data.measurement.hemWidth").doesNotExist())
 				.andExpect(jsonPath("$.data.unavailablePeriods[0].startDate").value("2026-12-24"))
 				.andExpect(jsonPath("$.data.photos[0].serverReceivedAt").value("2026-11-19T21:40:03.512004"))
+				.andExpect(jsonPath("$.data.photos[0].photoId").value(7))
+				.andExpect(jsonPath("$.data.photos[0].description").value("앞면 단추가 살짝 헐거워요"))
+				.andExpect(jsonPath("$.data.photos[1].description").value(nullValue()))
 				.andExpect(jsonPath("$.data.owner.nickname").value("옷장주인"))
 				.andExpect(jsonPath("$.data.createdAt").value("2026-11-19T21:49:22"));
 	}

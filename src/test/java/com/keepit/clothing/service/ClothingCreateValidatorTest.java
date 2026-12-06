@@ -52,7 +52,7 @@ class ClothingCreateValidatorTest {
 	}
 
 	static ClothingPhotoRequest photo(long imageId, PhotoPart part, int sortOrder) {
-		return new ClothingPhotoRequest(imageId, part, sortOrder);
+		return new ClothingPhotoRequest(imageId, part, sortOrder, null);
 	}
 
 	private static void assertValid(Req req) {

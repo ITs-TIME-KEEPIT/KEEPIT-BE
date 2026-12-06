@@ -126,13 +126,14 @@ public class ClothingService {
 				.build();
 	}
 
-	/** 업로드 때 기록한 key와 촬영·수신 시각을 옷 사진으로 복사한다. */
+	/** 업로드 때 기록한 key와 촬영·수신 시각을 옷 사진으로 복사한다. 사진 설명은 빈 값이면 null로 저장한다. */
 	private static ClothingPhoto toClothingPhoto(Clothing clothing, ClothingPhotoRequest photo, Image image) {
 		return ClothingPhoto.builder()
 				.clothing(clothing)
 				.photoPart(photo.photoPart())
 				.imageKey(image.getImageKey())
 				.sortOrder(photo.sortOrder())
+				.description(photo.descriptionOrNull())
 				.serverReceivedAt(image.getServerReceivedAt())
 				.deviceTakenAt(image.getDeviceTakenAt())
 				.build();
