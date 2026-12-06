@@ -28,6 +28,7 @@ import com.keepit.user.entity.User;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -269,6 +270,30 @@ class ClothingQueryServiceTest {
 		assertThat(detail.owner()).isEqualTo(new ClothingDetailResponse.Owner(profileOwner.getId(), "프로필있음",
 				"/local-images/profiles/me.jpg"));
 		assertThat(detail.createdAt()).isEqualTo(BASE);
+	}
+
+	@Test
+	@DisplayName("상세 컬러는 이름순이 아니라 피그마 팔레트 순서(Color 선언 순서)로 준다")
+	void 상세_컬러_팔레트_순서() {
+		Clothing clothing = clothing("여러 색 옷", ClothingCategory.TOP, 0);
+		// 이름순(BEIGE, BLACK, ETC, NAVY, RED, WHITE)과도, 저장 순서와도 다른 순서로 저장한다
+		for (Color color : List.of(Color.RED, Color.ETC, Color.WHITE, Color.BEIGE, Color.NAVY, Color.BLACK)) {
+			em.persist(new ClothingColor(clothing, color));
+		}
+		flushAndClear();
+
+		ClothingDetailResponse detail = queryService.getDetail(clothing.getId());
+
+		assertThat(detail.colors()).containsExactly(
+				Color.BLACK, Color.WHITE, Color.BEIGE, Color.NAVY, Color.RED, Color.ETC);
+	}
+
+	@Test
+	@DisplayName("Color 선언 순서가 피그마 팔레트 순서와 같다")
+	void 컬러_선언_순서() {
+		assertThat(Color.values()).containsExactly(
+				Color.BLACK, Color.WHITE, Color.GRAY, Color.BEIGE, Color.BROWN, Color.NAVY, Color.BLUE,
+				Color.GREEN, Color.RED, Color.PINK, Color.YELLOW, Color.PURPLE, Color.ETC);
 	}
 
 	@Test

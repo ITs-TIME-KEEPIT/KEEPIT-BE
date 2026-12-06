@@ -9,10 +9,10 @@ import org.springframework.data.repository.query.Param;
 
 public interface ClothingColorRepository extends JpaRepository<ClothingColor, ClothingColorId> {
 
+	/** 이 옷의 컬러 전부. 순서는 보장하지 않는다(DB 정렬은 이름순이라, 화면 순서는 조회하는 쪽에서 Color 선언 순서로 정렬). */
 	@Query("""
 			select c from ClothingColor c
 			where c.clothing.id = :clothingId
-			order by c.id.color
 			""")
 	List<ClothingColor> findAllOfClothing(@Param("clothingId") Long clothingId);
 
