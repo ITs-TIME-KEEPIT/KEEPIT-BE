@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.keepit.clothing.dto.ClothingCreateRequest;
 import com.keepit.clothing.dto.ClothingDetailResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
+import com.keepit.clothing.dto.ClothingRentalStatusResponse;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingSize;
@@ -26,6 +28,7 @@ import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.clothing.exception.ClothingErrorCode;
 import com.keepit.clothing.exception.ClothingException;
+import com.keepit.clothing.service.ClothingManageService;
 import com.keepit.clothing.service.ClothingQueryService;
 import com.keepit.clothing.service.ClothingService;
 import com.keepit.global.exception.GlobalExceptionHandler;
@@ -82,6 +85,7 @@ class ClothingControllerTest {
 
 	private final ClothingService clothingService = mock(ClothingService.class);
 	private final ClothingQueryService clothingQueryService = mock(ClothingQueryService.class);
+	private final ClothingManageService clothingManageService = mock(ClothingManageService.class);
 	private MockMvc mockMvc;
 
 	@BeforeEach
@@ -89,7 +93,8 @@ class ClothingControllerTest {
 		LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
 		validator.afterPropertiesSet();
 		// @AuthenticationPrincipal을 풀 수 있게 해석기를 등록한다
-		mockMvc = MockMvcBuilders.standaloneSetup(new ClothingController(clothingService, clothingQueryService))
+		mockMvc = MockMvcBuilders.standaloneSetup(new ClothingController(clothingService, clothingQueryService,
+				clothingManageService))
 				.setControllerAdvice(new GlobalExceptionHandler())
 				.setValidator(validator)
 				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -347,6 +352,74 @@ class ClothingControllerTest {
 				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
 
 		verifyNoInteractions(clothingQueryService);
+	}
+
+	private org.springframework.test.web.servlet.ResultActions patchStatus(String clothesId, String body)
+			throws Exception {
+		return mockMvc.perform(patch(URL + "/" + clothesId + "/rental-status")
+				.contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	@Test
+	@DisplayName("대여 중지에 성공하면 200과 clothesId·status를 돌려주고 토큰의 회원으로 처리한다")
+	void 대여_상태_변경_성공() throws Exception {
+		when(clothingManageService.changeRentalStatus(LOGIN_USER_ID, 42L, ClothingStatus.PAUSED))
+				.thenReturn(new ClothingRentalStatusResponse(42L, ClothingStatus.PAUSED));
+
+		patchStatus("42", "{\"status\": \"PAUSED\"}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data.clothesId").value(42))
+				.andExpect(jsonPath("$.data.status").value("PAUSED"));
+
+		verify(clothingManageService).changeRentalStatus(LOGIN_USER_ID, 42L, ClothingStatus.PAUSED);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@CsvSource(delimiter = '|', value = {
+			"목록에 없는 값|{\"status\": \"SOLD\"}",
+			"소문자|{\"status\": \"paused\"}"})
+	@DisplayName("status가 목록에 없는 값이면 서비스까지 가지 않고 GLOBAL_400_2")
+	void 대여_상태_잘못된_값(String name, String body) throws Exception {
+		patchStatus("42", body)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"));
+
+		verifyNoInteractions(clothingManageService);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@CsvSource(delimiter = '|', value = {"빈 객체|{}", "null|{\"status\": null}"})
+	@DisplayName("status가 없으면 GLOBAL_400_2와 필드 안내 문구")
+	void 대여_상태_누락(String name, String body) throws Exception {
+		patchStatus("42", body)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"))
+				.andExpect(jsonPath("$.message").value("대여 상태를 선택해 주세요."));
+
+		verifyNoInteractions(clothingManageService);
+	}
+
+	@Test
+	@DisplayName("옷 id가 숫자가 아니면 GLOBAL_400_3")
+	void 대여_상태_잘못된_id() throws Exception {
+		patchStatus("abc", "{\"status\": \"PAUSED\"}")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+
+		verifyNoInteractions(clothingManageService);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@CsvSource({"NOT_CLOTHING_OWNER, 403, CLOTHING_403_1", "CLOTHING_NOT_FOUND, 404, CLOTHING_404_1"})
+	@DisplayName("남의 옷이면 403 CLOTHING_403_1, 없거나 삭제된 옷이면 404 CLOTHING_404_1")
+	void 대여_상태_권한_없음_또는_없음(ClothingErrorCode errorCode, int httpStatus, String code) throws Exception {
+		when(clothingManageService.changeRentalStatus(LOGIN_USER_ID, 42L, ClothingStatus.AVAILABLE))
+				.thenThrow(new ClothingException(errorCode));
+
+		patchStatus("42", "{\"status\": \"AVAILABLE\"}")
+				.andExpect(status().is(httpStatus))
+				.andExpect(jsonPath("$.code").value(code));
 	}
 
 }
