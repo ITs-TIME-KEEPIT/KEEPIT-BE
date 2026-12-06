@@ -107,10 +107,10 @@ class ClothingServiceTest {
 
 	private List<ClothingPhotoRequest> photosWithDefect() {
 		return List.of(
-				new ClothingPhotoRequest(front.getId(), PhotoPart.FRONT, 0),
-				new ClothingPhotoRequest(back.getId(), PhotoPart.BACK, 1),
-				new ClothingPhotoRequest(label.getId(), PhotoPart.LABEL, 2),
-				new ClothingPhotoRequest(defect.getId(), PhotoPart.DEFECT, 3));
+				new ClothingPhotoRequest(front.getId(), PhotoPart.FRONT, 0, null),
+				new ClothingPhotoRequest(back.getId(), PhotoPart.BACK, 1, null),
+				new ClothingPhotoRequest(label.getId(), PhotoPart.LABEL, 2, null),
+				new ClothingPhotoRequest(defect.getId(), PhotoPart.DEFECT, 3, null));
 	}
 
 	private List<ClothingPhoto> photosOf(Long clothingId) {
@@ -191,6 +191,28 @@ class ClothingServiceTest {
 	}
 
 	@Test
+	@DisplayName("사진 설명은 내용이 있으면 받은 값 그대로, null·빈 값·공백만 있으면 NULL로 저장한다")
+	void 사진_설명_저장() {
+		Image detail = em.persist(image(owner, "clothes/detail.jpg", null));
+		em.flush();
+		List<ClothingPhotoRequest> photos = List.of(
+				new ClothingPhotoRequest(front.getId(), PhotoPart.FRONT, 0, "앞면 단추가 살짝 헐거워요"),
+				new ClothingPhotoRequest(back.getId(), PhotoPart.BACK, 1, " 뒤 주머니 그대로 "),
+				new ClothingPhotoRequest(label.getId(), PhotoPart.LABEL, 2, null),
+				new ClothingPhotoRequest(detail.getId(), PhotoPart.DETAIL, 3, ""),
+				new ClothingPhotoRequest(defect.getId(), PhotoPart.DEFECT, 4, "   "));
+
+		Long clothingId = clothingService.register(owner.getId(), request(ClothingCategory.TOP, ClothingSize.M,
+				new MeasurementRequest(LEN, null, null, null, null, null, null, null), true, "소매 올 풀림",
+				false, null, null, MAPO, photos));
+		em.flush();
+		em.clear();
+
+		assertThat(photosOf(clothingId)).extracting(ClothingPhoto::getDescription)
+				.containsExactly("앞면 단추가 살짝 헐거워요", " 뒤 주머니 그대로 ", null, null, null);
+	}
+
+	@Test
 	@DisplayName("잡화는 사이즈 FREE, 실측은 모두 NULL로 저장한다")
 	void 잡화_저장() {
 		MeasurementRequest ignored = new MeasurementRequest(LEN, LEN, LEN, LEN, LEN, LEN, LEN, LEN);
@@ -213,9 +235,9 @@ class ClothingServiceTest {
 		Image othersFront = em.persist(image(other, "clothes/others.jpg", null));
 		em.flush();
 		List<ClothingPhotoRequest> photos = List.of(
-				new ClothingPhotoRequest(othersFront.getId(), PhotoPart.FRONT, 0),
-				new ClothingPhotoRequest(back.getId(), PhotoPart.BACK, 1),
-				new ClothingPhotoRequest(label.getId(), PhotoPart.LABEL, 2));
+				new ClothingPhotoRequest(othersFront.getId(), PhotoPart.FRONT, 0, null),
+				new ClothingPhotoRequest(back.getId(), PhotoPart.BACK, 1, null),
+				new ClothingPhotoRequest(label.getId(), PhotoPart.LABEL, 2, null));
 
 		assertClothingError(() -> clothingService.register(owner.getId(), request(ClothingCategory.TOP,
 				ClothingSize.M, new MeasurementRequest(LEN, null, null, null, null, null, null, null), false, null,

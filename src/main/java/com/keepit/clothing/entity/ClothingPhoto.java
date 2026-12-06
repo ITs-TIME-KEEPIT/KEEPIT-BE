@@ -22,6 +22,7 @@ import org.hibernate.type.SqlTypes;
 
 /**
  * 의류 등록 사진. image_key는 스토리지(S3) 객체 키.
+ * description은 사진별 선택 설명(최대 100자)이며, 설명이 없으면 NULL이다.
  */
 @Getter
 @Entity
@@ -48,6 +49,9 @@ public class ClothingPhoto extends BaseTimeEntity {
 	@Column(name = "sort_order", nullable = false)
 	private int sortOrder;
 
+	@Column(length = 100)
+	private String description;
+
 	@Column(name = "server_received_at", nullable = false)
 	private LocalDateTime serverReceivedAt;
 
@@ -56,11 +60,12 @@ public class ClothingPhoto extends BaseTimeEntity {
 
 	@Builder
 	private ClothingPhoto(Clothing clothing, PhotoPart photoPart, String imageKey, int sortOrder,
-			LocalDateTime serverReceivedAt, LocalDateTime deviceTakenAt) {
+			String description, LocalDateTime serverReceivedAt, LocalDateTime deviceTakenAt) {
 		this.clothing = clothing;
 		this.photoPart = photoPart;
 		this.imageKey = imageKey;
 		this.sortOrder = sortOrder;
+		this.description = description;
 		this.serverReceivedAt = serverReceivedAt;
 		this.deviceTakenAt = deviceTakenAt;
 	}

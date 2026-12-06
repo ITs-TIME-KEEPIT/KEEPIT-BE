@@ -2,6 +2,7 @@ package com.keepit.clothing.controller;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -187,6 +188,35 @@ class ClothingControllerTest {
 						"{\"imageId\": 101, \"photoPart\": \"FRONT\"}"))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"));
+
+		verifyNoInteractions(clothingService);
+	}
+
+	@Test
+	@DisplayName("사진 설명(100자 이하)은 서비스까지 그대로 전달하고, 설명이 없는 사진도 받는다")
+	void 사진_설명_전달() throws Exception {
+		when(clothingService.register(eq(LOGIN_USER_ID), any(ClothingCreateRequest.class))).thenReturn(42L);
+		String description = "가".repeat(100);
+
+		postBody(VALID_BODY.replace("{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0}",
+						"{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0, \"description\": \""
+								+ description + "\"}"))
+				.andExpect(status().isCreated());
+
+		verify(clothingService).register(eq(LOGIN_USER_ID), argThat(request ->
+				description.equals(request.photos().get(0).description())
+						&& request.photos().get(1).description() == null));
+	}
+
+	@Test
+	@DisplayName("사진 설명이 100자를 넘으면 서비스까지 가지 않고 GLOBAL_400_2")
+	void 사진_설명_길이() throws Exception {
+		postBody(VALID_BODY.replace("{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0}",
+						"{\"imageId\": 101, \"photoPart\": \"FRONT\", \"sortOrder\": 0, \"description\": \""
+								+ "가".repeat(101) + "\"}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_2"))
+				.andExpect(jsonPath("$.message").value("사진 설명 길이가 올바르지 않습니다."));
 
 		verifyNoInteractions(clothingService);
 	}
