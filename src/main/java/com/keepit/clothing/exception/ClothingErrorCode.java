@@ -28,7 +28,9 @@ public enum ClothingErrorCode implements BaseResponseCode {
 
 	NOT_CLOTHING_OWNER("CLOTHING_403_1", HttpStatus.FORBIDDEN, "본인이 등록한 옷만 변경할 수 있습니다."),
 
-	CLOTHING_NOT_FOUND("CLOTHING_404_1", HttpStatus.NOT_FOUND, "옷을 찾을 수 없습니다.");
+	CLOTHING_NOT_FOUND("CLOTHING_404_1", HttpStatus.NOT_FOUND, "옷을 찾을 수 없습니다."),
+
+	CLOTHING_IN_PROGRESS_RENTAL("CLOTHING_409_1", HttpStatus.CONFLICT, "진행 중인 거래가 있어 삭제할 수 없습니다.");
 
 	private final String code;
 	private final HttpStatus httpStatus;

@@ -4,10 +4,12 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -420,6 +422,39 @@ class ClothingControllerTest {
 		patchStatus("42", "{\"status\": \"AVAILABLE\"}")
 				.andExpect(status().is(httpStatus))
 				.andExpect(jsonPath("$.code").value(code));
+	}
+
+	@Test
+	@DisplayName("옷 삭제에 성공하면 200이고 data는 없으며 토큰의 회원으로 처리한다")
+	void 옷_삭제_성공() throws Exception {
+		mockMvc.perform(delete(URL + "/42"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data").value(nullValue()));
+
+		verify(clothingManageService).delete(LOGIN_USER_ID, 42L);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@CsvSource({"NOT_CLOTHING_OWNER, 403, CLOTHING_403_1", "CLOTHING_NOT_FOUND, 404, CLOTHING_404_1",
+			"CLOTHING_IN_PROGRESS_RENTAL, 409, CLOTHING_409_1"})
+	@DisplayName("남의 옷 403, 없거나 이미 삭제된 옷 404, 진행 중 거래가 있으면 409")
+	void 옷_삭제_실패(ClothingErrorCode errorCode, int httpStatus, String code) throws Exception {
+		doThrow(new ClothingException(errorCode)).when(clothingManageService).delete(LOGIN_USER_ID, 42L);
+
+		mockMvc.perform(delete(URL + "/42"))
+				.andExpect(status().is(httpStatus))
+				.andExpect(jsonPath("$.code").value(code));
+	}
+
+	@Test
+	@DisplayName("삭제할 옷 id가 숫자가 아니면 GLOBAL_400_3")
+	void 옷_삭제_잘못된_id() throws Exception {
+		mockMvc.perform(delete(URL + "/abc"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+
+		verifyNoInteractions(clothingManageService);
 	}
 
 }

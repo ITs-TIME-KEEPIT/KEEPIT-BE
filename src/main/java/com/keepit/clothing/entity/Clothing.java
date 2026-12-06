@@ -155,6 +155,11 @@ public class Clothing extends BaseTimeEntity {
 		this.status = status;
 	}
 
+	/** 삭제(soft delete)한다. 행·사진·이미지는 남겨 두어 거래 내역과 체크포인트 비교가 계속 읽을 수 있게 한다. */
+	public void delete(LocalDateTime now) {
+		this.deletedAt = now;
+	}
+
 	/** 삭제(soft delete)된 옷인지. */
 	public boolean isDeleted() {
 		return deletedAt != null;

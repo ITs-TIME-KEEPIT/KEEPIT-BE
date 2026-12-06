@@ -8,19 +8,29 @@ import com.keepit.clothing.dto.ClothingCardResponse;
 import com.keepit.clothing.dto.ClothingRentalStatusResponse;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
+import com.keepit.clothing.entity.ClothingPhoto;
 import com.keepit.clothing.entity.ClothingSize;
 import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
+import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.clothing.exception.ClothingErrorCode;
 import com.keepit.clothing.exception.ClothingException;
+import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.s3.LocalFileUploader;
 import com.keepit.region.entity.Region;
+import com.keepit.rental.entity.Rental;
+import com.keepit.rental.entity.RentalPeriod;
+import com.keepit.rental.entity.RentalStatus;
+import com.keepit.rental.entity.TradeMethod;
 import com.keepit.user.entity.User;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,17 +44,25 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * 옷 대여 중지·재개(#49)를 실제 MySQL(Testcontainers)에서 확인한다.
- * 본인 확인·삭제 확인·옷 행 잠금(OwnedClothingLoader)과, 중지 후 목록·상세에 보이는 모습까지 본다.
+ * 옷 대여 중지·재개(#49)와 삭제(#52)를 실제 MySQL(Testcontainers)에서 확인한다.
+ * 본인 확인·삭제 확인·옷 행 잠금(OwnedClothingLoader)과, 바뀐 뒤 목록·상세에 보이는 모습까지 본다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfiguration.class, JpaConfig.class, ClothingManageService.class, OwnedClothingLoader.class,
-		ClothingQueryService.class, LocalFileUploader.class})
+@Import({TestcontainersConfiguration.class, JpaConfig.class, ClockConfig.class, ClothingManageService.class,
+		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class})
 @ActiveProfiles("test")
 class ClothingManageServiceTest {
 
 	private static final int MAPO = 14;
+
+	/** 삭제를 막아야 하는 거래 상태(테스트의 기대값). 대여 상태가 새로 생기면 아래 분류 테스트가 실패해 알려 준다. */
+	private static final Set<RentalStatus> EXPECTED_BLOCKING = EnumSet.of(
+			RentalStatus.ACCEPTED, RentalStatus.HANDED_OVER, RentalStatus.RECEIVED, RentalStatus.RETURNED);
+	/** 있어도 삭제할 수 있는 거래 상태(대기·끝난 거래). */
+	private static final Set<RentalStatus> EXPECTED_ALLOWING = EnumSet.of(
+			RentalStatus.REQUESTED, RentalStatus.COMPLETED, RentalStatus.REJECTED, RentalStatus.EXPIRED,
+			RentalStatus.INVALIDATED, RentalStatus.CANCELED);
 
 	@Autowired
 	private TestEntityManager em;
@@ -58,6 +76,7 @@ class ClothingManageServiceTest {
 	private User owner;
 	private User other;
 	private Clothing clothing;
+	private int borrowerSeq;
 
 	@BeforeEach
 	void setUp() {
@@ -88,6 +107,30 @@ class ClothingManageServiceTest {
 				.setParameter(2, clothing.getId())
 				.executeUpdate();
 		flushAndClear();
+	}
+
+	/**
+	 * 이 옷에 대여 건을 하나 만들고 상태를 바꿔 둔다. 대여 파트 코드는 그대로 쓰고(Rental.request),
+	 * 상태 전이 과정은 이 테스트의 관심이 아니라서 상태만 SQL로 바꾼다.
+	 */
+	private void persistRental(RentalStatus status) {
+		borrowerSeq++;
+		User borrower = em.persist(User.builder().kakaoId("k-manage-borrower-" + borrowerSeq)
+				.nickname("대여자" + borrowerSeq).build());
+		LocalDate day = LocalDate.of(2026, 12, 20).plusDays(borrowerSeq * 10L);
+		Rental rental = em.persist(Rental.request(em.find(Clothing.class, clothing.getId()), borrower,
+				new RentalPeriod(day, day.plusDays(1)), TradeMethod.DIRECT, LocalDateTime.of(2026, 12, 6, 10, 0)));
+		em.flush();
+		em.getEntityManager().createNativeQuery("update rentals set status = ? where id = ?")
+				.setParameter(1, status.name())
+				.setParameter(2, rental.getId())
+				.executeUpdate();
+		flushAndClear();
+	}
+
+	private LocalDateTime deletedAtInDb() {
+		flushAndClear();
+		return em.find(Clothing.class, clothing.getId()).getDeletedAt();
 	}
 
 	@Test
@@ -174,6 +217,142 @@ class ClothingManageServiceTest {
 		Clothing locked = ownedClothingLoader.lockOwned(owner.getId(), clothing.getId());
 
 		assertThat(em.getEntityManager().getLockMode(locked)).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
+	}
+
+	@Test
+	@DisplayName("본인 옷을 삭제하면 deleted_at이 기록되고 사진 행은 남는다")
+	void 본인_옷_삭제() {
+		// 거래 내역·체크포인트 비교가 읽는 등록 사진 한 장을 붙여 둔다
+		em.persist(ClothingPhoto.builder().clothing(em.find(Clothing.class, clothing.getId()))
+				.photoPart(PhotoPart.FRONT).imageKey("clothes/manage/front.jpg").sortOrder(0)
+				.serverReceivedAt(LocalDateTime.of(2026, 12, 6, 9, 0)).build());
+		flushAndClear();
+
+		manageService.delete(owner.getId(), clothing.getId());
+
+		assertThat(deletedAtInDb()).isNotNull();
+		assertThat(countPhotos()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("남의 옷을 삭제하려 하면 CLOTHING_403_1이고 삭제되지 않는다")
+	void 남의_옷_삭제() {
+		assertThatThrownBy(() -> manageService.delete(other.getId(), clothing.getId()))
+				.isInstanceOf(ClothingException.class)
+				.extracting("responseCode").isEqualTo(ClothingErrorCode.NOT_CLOTHING_OWNER);
+
+		assertThat(deletedAtInDb()).isNull();
+	}
+
+	@Test
+	@DisplayName("이미 삭제된 옷을 다시 삭제하면 CLOTHING_404_1이고 처음 삭제 시각은 그대로다")
+	void 삭제된_옷_재삭제() {
+		manageService.delete(owner.getId(), clothing.getId());
+		LocalDateTime firstDeletedAt = deletedAtInDb();
+
+		assertThatThrownBy(() -> manageService.delete(owner.getId(), clothing.getId()))
+				.isInstanceOf(ClothingException.class)
+				.extracting("responseCode").isEqualTo(ClothingErrorCode.CLOTHING_NOT_FOUND);
+		assertThat(deletedAtInDb()).isEqualTo(firstDeletedAt);
+	}
+
+	@Test
+	@DisplayName("없는 옷 id를 삭제하면 CLOTHING_404_1")
+	void 없는_옷_삭제() {
+		assertThatThrownBy(() -> manageService.delete(owner.getId(), clothing.getId() + 1000))
+				.isInstanceOf(ClothingException.class)
+				.extracting("responseCode").isEqualTo(ClothingErrorCode.CLOTHING_NOT_FOUND);
+	}
+
+	@Test
+	@DisplayName("대여 중지(PAUSED)된 옷도 삭제할 수 있다")
+	void 중지된_옷_삭제() {
+		manageService.changeRentalStatus(owner.getId(), clothing.getId(), ClothingStatus.PAUSED);
+		flushAndClear();
+
+		manageService.delete(owner.getId(), clothing.getId());
+
+		assertThat(deletedAtInDb()).isNotNull();
+	}
+
+	@Test
+	@DisplayName("서비스의 진행 중 거래 상태 상수가 기대값(수락~반납 확인 전)과 같다")
+	void 진행_중_상태_상수() {
+		assertThat(ClothingManageService.IN_PROGRESS_RENTAL_STATUSES).isEqualTo(EXPECTED_BLOCKING);
+	}
+
+	@ParameterizedTest
+	@EnumSource(RentalStatus.class)
+	@DisplayName("거래 상태별 삭제: 수락~반납 확인 전이면 CLOTHING_409_1, 대기·끝난 거래만 있으면 삭제된다")
+	void 거래_상태별_삭제(RentalStatus status) {
+		// 모든 대여 상태가 둘 중 한쪽으로 분류돼 있어야 한다(새 상태가 생기면 여기서 실패)
+		assertThat(EXPECTED_BLOCKING.contains(status) != EXPECTED_ALLOWING.contains(status))
+				.as("RentalStatus.%s의 삭제 허용 여부를 정해 주세요", status)
+				.isTrue();
+		persistRental(status);
+
+		if (EXPECTED_BLOCKING.contains(status)) {
+			assertThatThrownBy(() -> manageService.delete(owner.getId(), clothing.getId()))
+					.isInstanceOf(ClothingException.class)
+					.extracting("responseCode").isEqualTo(ClothingErrorCode.CLOTHING_IN_PROGRESS_RENTAL);
+			assertThat(deletedAtInDb()).isNull();
+		} else {
+			manageService.delete(owner.getId(), clothing.getId());
+			assertThat(deletedAtInDb()).isNotNull();
+		}
+	}
+
+	@Test
+	@DisplayName("완료·거절·취소된 거래가 여러 건 있어도 삭제된다")
+	void 끝난_거래만_여러_건() {
+		persistRental(RentalStatus.COMPLETED);
+		persistRental(RentalStatus.REJECTED);
+		persistRental(RentalStatus.CANCELED);
+
+		manageService.delete(owner.getId(), clothing.getId());
+
+		assertThat(deletedAtInDb()).isNotNull();
+	}
+
+	@Test
+	@DisplayName("끝난 거래 사이에 진행 중 거래가 한 건이라도 있으면 CLOTHING_409_1")
+	void 끝난_거래와_진행_중_거래() {
+		persistRental(RentalStatus.COMPLETED);
+		persistRental(RentalStatus.HANDED_OVER);
+
+		assertThatThrownBy(() -> manageService.delete(owner.getId(), clothing.getId()))
+				.isInstanceOf(ClothingException.class)
+				.extracting("responseCode").isEqualTo(ClothingErrorCode.CLOTHING_IN_PROGRESS_RENTAL);
+		assertThat(deletedAtInDb()).isNull();
+	}
+
+	@Test
+	@DisplayName("삭제하면 홈 목록에서 빠지고 상세는 CLOTHING_404_1")
+	void 삭제_후_목록과_상세() {
+		manageService.delete(owner.getId(), clothing.getId());
+		flushAndClear();
+
+		assertThat(queryService.getList(null, null, 50).content()).extracting(ClothingCardResponse::clothesId)
+				.doesNotContain(clothing.getId());
+		assertThatThrownBy(() -> queryService.getDetail(clothing.getId()))
+				.isInstanceOf(ClothingException.class)
+				.extracting("responseCode").isEqualTo(ClothingErrorCode.CLOTHING_NOT_FOUND);
+	}
+
+	@Test
+	@DisplayName("삭제는 옷 행을 PESSIMISTIC_WRITE로 잠근 채 처리한다")
+	void 삭제_잠금() {
+		manageService.delete(owner.getId(), clothing.getId());
+
+		Clothing deleted = em.find(Clothing.class, clothing.getId());
+		assertThat(em.getEntityManager().getLockMode(deleted)).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
+	}
+
+	private long countPhotos() {
+		return ((Number) em.getEntityManager()
+				.createNativeQuery("select count(*) from clothing_photos where clothing_id = ?")
+				.setParameter(1, clothing.getId())
+				.getSingleResult()).longValue();
 	}
 
 }
