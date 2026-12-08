@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.keepit.TestcontainersConfiguration;
 import com.keepit.clothing.dto.ClothingCardResponse;
 import com.keepit.clothing.dto.ClothingRentalStatusResponse;
+import com.keepit.clothing.dto.ClothingSearchCondition;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingPhoto;
@@ -200,14 +201,14 @@ class ClothingManageServiceTest {
 		manageService.changeRentalStatus(owner.getId(), clothing.getId(), ClothingStatus.PAUSED);
 		flushAndClear();
 
-		assertThat(queryService.getList(null, null, 50).content()).extracting(ClothingCardResponse::clothesId)
+		assertThat(queryService.getList(ClothingSearchCondition.empty(), null, 50).content()).extracting(ClothingCardResponse::clothesId)
 				.doesNotContain(clothing.getId());
 		assertThat(queryService.getDetail(clothing.getId()).status()).isEqualTo(ClothingStatus.PAUSED);
 
 		manageService.changeRentalStatus(owner.getId(), clothing.getId(), ClothingStatus.AVAILABLE);
 		flushAndClear();
 
-		assertThat(queryService.getList(null, null, 50).content()).extracting(ClothingCardResponse::clothesId)
+		assertThat(queryService.getList(ClothingSearchCondition.empty(), null, 50).content()).extracting(ClothingCardResponse::clothesId)
 				.contains(clothing.getId());
 	}
 
@@ -332,7 +333,7 @@ class ClothingManageServiceTest {
 		manageService.delete(owner.getId(), clothing.getId());
 		flushAndClear();
 
-		assertThat(queryService.getList(null, null, 50).content()).extracting(ClothingCardResponse::clothesId)
+		assertThat(queryService.getList(ClothingSearchCondition.empty(), null, 50).content()).extracting(ClothingCardResponse::clothesId)
 				.doesNotContain(clothing.getId());
 		assertThatThrownBy(() -> queryService.getDetail(clothing.getId()))
 				.isInstanceOf(ClothingException.class)

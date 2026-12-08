@@ -1,14 +1,14 @@
 package com.keepit.clothing.service;
 
 import com.keepit.clothing.dto.ClothingCardResponse;
+import com.keepit.clothing.dto.ClothingCountResponse;
 import com.keepit.clothing.dto.ClothingDetailResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
+import com.keepit.clothing.dto.ClothingSearchCondition;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.clothing.entity.Clothing;
-import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingColor;
 import com.keepit.clothing.entity.ClothingPhoto;
-import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.clothing.entity.Color;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.clothing.exception.ClothingErrorCode;
@@ -16,6 +16,7 @@ import com.keepit.clothing.exception.ClothingException;
 import com.keepit.clothing.repository.ClothingColorRepository;
 import com.keepit.clothing.repository.ClothingPhotoRepository;
 import com.keepit.clothing.repository.ClothingRepository;
+import com.keepit.clothing.repository.ClothingSearchSpecs;
 import com.keepit.clothing.repository.ClothingUnavailablePeriodRepository;
 import com.keepit.global.s3.FileUploader;
 import com.keepit.user.entity.User;
@@ -25,6 +26,8 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -50,13 +53,18 @@ public class ClothingQueryService {
 	private final FileUploader fileUploader;
 
 	/**
-	 * 대여 가능(AVAILABLE)·미삭제 옷을 최신 등록순(id 내림차순)으로 size개씩 준다(커서 방식).
-	 * cursor는 앞 묶음에서 받은 nextCursor이고, 없으면 처음부터. 쿼리는 옷+지역 1번, 대표 사진 1번.
+	 * 대여 가능(AVAILABLE)·미삭제 옷 중 조건에 맞는 옷을 최신 등록순(id 내림차순)으로 size개씩 준다(커서 방식).
+	 * cursor는 앞 묶음에서 받은 nextCursor이고, 없으면 처음부터. 쿼리는 옷+지역 1번, 대표 사진 1번(빈 묶음이면 1번).
+	 * 전체 개수는 세지 않는다(count가 같은 조건으로 따로 센다).
 	 */
-	public ClothingListResponse getList(ClothingCategory category, Long cursor, int size) {
-		// cursor보다 작은 id만 size개 가져온다(Slice가 하나 더 읽어 다음 묶음 여부를 판단)
-		Slice<Clothing> slice = clothingRepository.findList(ClothingStatus.AVAILABLE, category, cursor,
-				PageRequest.ofSize(size));
+	public ClothingListResponse getList(ClothingSearchCondition condition, Long cursor, int size) {
+		// 개수와 같은 조건에 커서·지역 함께 가져오기를 더해 id 내림차순으로 size개 가져온다(Slice가 하나 더 읽어 다음 묶음 여부를 판단).
+		// 정렬은 Pageable에 담는다(slice(Pageable)은 Pageable의 정렬을 쓴다)
+		Specification<Clothing> spec = ClothingSearchSpecs.matching(condition)
+				.and(ClothingSearchSpecs.idLessThan(cursor))
+				.and(ClothingSearchSpecs.fetchRegion());
+		Slice<Clothing> slice = clothingRepository.findBy(spec,
+				query -> query.slice(PageRequest.of(0, size, Sort.by(Sort.Direction.DESC, "id"))));
 		List<Clothing> clothes = slice.getContent();
 
 		// 대표 사진은 한 번의 IN 조회로 모아 카드에 붙인다
@@ -68,6 +76,14 @@ public class ClothingQueryService {
 		// 다음 묶음이 있으면 이번 묶음의 마지막 id가 다음 커서가 된다
 		Long nextCursor = slice.hasNext() ? clothes.get(clothes.size() - 1).getId() : null;
 		return new ClothingListResponse(content, nextCursor, slice.hasNext());
+	}
+
+	/**
+	 * 목록과 같은 조건에 맞는 옷 개수(필터 시트 "N개 옷 보기", 검색 결과 개수). 쿼리는 count 1번.
+	 */
+	public ClothingCountResponse count(ClothingSearchCondition condition) {
+		// 목록과 같은 조건만 쓰고 커서·지역 함께 가져오기는 붙이지 않는다
+		return new ClothingCountResponse(clothingRepository.count(ClothingSearchSpecs.matching(condition)));
 	}
 
 	/**
