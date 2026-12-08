@@ -85,8 +85,10 @@ public class ClothingQueryService {
 						photo.getSortOrder(), fileUploader.getUrl(photo.getImageKey()), photo.getDescription(),
 						photo.getServerReceivedAt()))
 				.toList();
+		// 컬러: 피그마 팔레트 순서(= Color enum 선언 순서)로 정렬한다. DB의 이름순 정렬은 쓰지 않는다
 		List<Color> colors = colorRepository.findAllOfClothing(id).stream()
 				.map(ClothingColor::getColor)
+				.sorted()
 				.toList();
 		List<ClothingDetailResponse.UnavailablePeriod> periods = unavailablePeriodRepository.findAllOfClothing(id)
 				.stream()
