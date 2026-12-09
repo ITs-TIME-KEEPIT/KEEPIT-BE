@@ -22,8 +22,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -72,8 +74,11 @@ public class ClothingController {
 			description = "대여 가능한 옷 중 필터·검색에 맞는 옷을 최신 등록순으로 size개씩 준다(대여 중지·삭제 제외, 무한 스크롤). "
 					+ "처음에는 cursor 없이 호출하고, 다음 묶음은 응답의 nextCursor를 cursor로 보낸다(필터는 처음과 같게). "
 					+ "필터는 모두 선택이고, 같은 필터 안은 OR, 필터끼리는 AND. 다중 값은 sizes=S&sizes=M처럼 반복해서 보낸다. "
+					+ "날짜(startDate·endDate)를 주면 그 기간과 하루라도 겹치는 대여 불가 기간·진행 중 거래가 있는 옷을 뺀다. "
+					+ "택배 버퍼·예약 간격은 보지 않아, 예약 바로 앞뒤 날짜는 목록에 보여도 신청 때 막힐 수 있다. "
 					+ "결과 개수는 같은 필터로 GET /api/v1/clothes/count를 부른다. "
-					+ "minFee > maxFee, 검색어 30자 초과, 형식·범위 오류는 GLOBAL_400_3.")
+					+ "minFee > maxFee, 검색어 30자 초과, 날짜 한쪽만·시작일 > 종료일·7일 초과·시작일이 오늘 이전, "
+					+ "형식·범위 오류는 GLOBAL_400_3.")
 	@GetMapping
 	public SuccessResponse<ClothingListResponse> getList(
 			@Parameter(description = "카테고리 (없으면 전체)")
@@ -93,6 +98,10 @@ public class ClothingController {
 			@Min(value = 0, message = "가격 값이 올바르지 않습니다.") Integer maxFee,
 			@Parameter(description = "제목 검색어 (포함 검색, 앞뒤 공백 제외 30자까지, 비우면 조건 없음)")
 			@RequestParam(required = false) String keyword,
+			@Parameter(description = "대여 희망 시작일 yyyy-MM-dd (endDate와 함께, 오늘 이후)")
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+			@Parameter(description = "대여 희망 종료일 yyyy-MM-dd (startDate와 함께, 양 끝 포함 최대 7일)")
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
 			// 커서는 1 이상의 옷 id만 받는다. 범위 밖·형식 오류는 공통 처리에서 GLOBAL_400_3
 			@Parameter(description = "앞 응답의 nextCursor (마지막으로 받은 clothesId, 없으면 처음부터)")
 			@RequestParam(required = false)
@@ -103,11 +112,11 @@ public class ClothingController {
 			@Max(value = ClothingQueryService.MAX_PAGE_SIZE, message = "페이지 크기가 올바르지 않습니다.") int size) {
 		// 필터를 조건 하나로 모은다(정리·가격 범위·검색어 길이 확인은 조건에서)
 		ClothingSearchCondition condition = new ClothingSearchCondition(category, regionId, sizes, colors, minFee,
-				maxFee, keyword);
+				maxFee, keyword, startDate, endDate);
 		return SuccessResponse.ok(clothingQueryService.getList(condition, cursor, size));
 	}
 
-	@Operation(summary = "옷 목록 결과 개수 (BRW-203, BRW-204)",
+	@Operation(summary = "옷 목록 결과 개수 (BRW-202, BRW-203, BRW-204)",
 			description = "목록과 같은 필터로 센 옷 개수(필터 시트 \"N개 옷 보기\", 검색 결과 개수). 파라미터는 목록에서 cursor·size만 뺀 것이고 "
 					+ "규칙도 같다. 오류는 GLOBAL_400_3.")
 	@GetMapping("/count")
@@ -128,10 +137,14 @@ public class ClothingController {
 			@RequestParam(required = false)
 			@Min(value = 0, message = "가격 값이 올바르지 않습니다.") Integer maxFee,
 			@Parameter(description = "제목 검색어 (포함 검색, 앞뒤 공백 제외 30자까지, 비우면 조건 없음)")
-			@RequestParam(required = false) String keyword) {
+			@RequestParam(required = false) String keyword,
+			@Parameter(description = "대여 희망 시작일 yyyy-MM-dd (endDate와 함께, 오늘 이후)")
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+			@Parameter(description = "대여 희망 종료일 yyyy-MM-dd (startDate와 함께, 양 끝 포함 최대 7일)")
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
 		// 목록과 같은 조건 객체로 센다
 		ClothingSearchCondition condition = new ClothingSearchCondition(category, regionId, sizes, colors, minFee,
-				maxFee, keyword);
+				maxFee, keyword, startDate, endDate);
 		return SuccessResponse.ok(clothingQueryService.count(condition));
 	}
 
