@@ -7,6 +7,7 @@ import com.keepit.TestcontainersConfiguration;
 import com.keepit.clothing.dto.ClothingCardResponse;
 import com.keepit.clothing.dto.ClothingDetailResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
+import com.keepit.clothing.dto.ClothingSearchCondition;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
@@ -101,6 +102,11 @@ class ClothingQueryServiceTest {
 		em.clear();
 	}
 
+	/** 카테고리만 고른 검색 조건(기존 목록 테스트용). */
+	private static ClothingSearchCondition categoryOnly(ClothingCategory category) {
+		return new ClothingSearchCondition(category, null, null, null, null, null, null);
+	}
+
 	@Test
 	@DisplayName("대여 가능·미삭제 옷만 최신 등록순(id 내림차순)으로 주고, 카드 필드를 채운다")
 	void 목록_필터와_정렬_카드필드() {
@@ -115,7 +121,7 @@ class ClothingQueryServiceTest {
 		photo(newer, PhotoPart.BACK, -1, "clothes/back.jpg");
 		flushAndClear();
 
-		ClothingListResponse response = queryService.getList(null, null, 20);
+		ClothingListResponse response = queryService.getList(ClothingSearchCondition.empty(), null, 20);
 
 		assertThat(response.content()).extracting(ClothingCardResponse::clothesId)
 				.containsExactly(newer.getId(), older.getId());
@@ -142,7 +148,7 @@ class ClothingQueryServiceTest {
 		Clothing dress = clothing("원피스", ClothingCategory.DRESS, 1);
 		flushAndClear();
 
-		assertThat(queryService.getList(ClothingCategory.DRESS, null, 20).content())
+		assertThat(queryService.getList(categoryOnly(ClothingCategory.DRESS), null, 20).content())
 				.extracting(ClothingCardResponse::clothesId)
 				.containsExactly(dress.getId());
 	}
@@ -155,8 +161,9 @@ class ClothingQueryServiceTest {
 		Clothing third = clothing("3", ClothingCategory.TOP, 2);
 		flushAndClear();
 
-		ClothingListResponse firstBatch = queryService.getList(null, null, 2);
-		ClothingListResponse secondBatch = queryService.getList(null, firstBatch.nextCursor(), 2);
+		ClothingListResponse firstBatch = queryService.getList(ClothingSearchCondition.empty(), null, 2);
+		ClothingListResponse secondBatch = queryService.getList(ClothingSearchCondition.empty(),
+				firstBatch.nextCursor(), 2);
 
 		assertThat(firstBatch.content()).extracting(ClothingCardResponse::clothesId)
 				.containsExactly(third.getId(), second.getId());
@@ -174,11 +181,12 @@ class ClothingQueryServiceTest {
 		Clothing second = clothing("2", ClothingCategory.TOP, 1);
 		Clothing third = clothing("3", ClothingCategory.TOP, 2);
 		flushAndClear();
-		ClothingListResponse firstBatch = queryService.getList(null, null, 2);
+		ClothingListResponse firstBatch = queryService.getList(ClothingSearchCondition.empty(), null, 2);
 
 		clothing("새로 등록", ClothingCategory.TOP, 3);
 		flushAndClear();
-		ClothingListResponse secondBatch = queryService.getList(null, firstBatch.nextCursor(), 2);
+		ClothingListResponse secondBatch = queryService.getList(ClothingSearchCondition.empty(),
+				firstBatch.nextCursor(), 2);
 
 		assertThat(firstBatch.content()).extracting(ClothingCardResponse::clothesId)
 				.containsExactly(third.getId(), second.getId());
@@ -192,7 +200,8 @@ class ClothingQueryServiceTest {
 		Clothing second = clothing("2", ClothingCategory.TOP, 1);
 		flushAndClear();
 
-		ClothingListResponse response = queryService.getList(null, second.getId() + 1000, 20);
+		ClothingListResponse response = queryService.getList(ClothingSearchCondition.empty(),
+				second.getId() + 1000, 20);
 
 		assertThat(response.content()).extracting(ClothingCardResponse::clothesId)
 				.containsExactly(second.getId(), first.getId());
@@ -202,7 +211,7 @@ class ClothingQueryServiceTest {
 	@Test
 	@DisplayName("조건에 맞는 옷이 없으면 빈 목록")
 	void 빈_목록() {
-		ClothingListResponse response = queryService.getList(ClothingCategory.ACC, null, 20);
+		ClothingListResponse response = queryService.getList(categoryOnly(ClothingCategory.ACC), null, 20);
 
 		assertThat(response.content()).isEmpty();
 		assertThat(response.hasNext()).isFalse();

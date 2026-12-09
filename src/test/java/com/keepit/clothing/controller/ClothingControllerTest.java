@@ -17,11 +17,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.keepit.clothing.dto.ClothingCountResponse;
 import com.keepit.clothing.dto.ClothingCreateRequest;
 import com.keepit.clothing.dto.ClothingDetailResponse;
 import com.keepit.clothing.dto.ClothingIdResponse;
 import com.keepit.clothing.dto.ClothingListResponse;
 import com.keepit.clothing.dto.ClothingRentalStatusResponse;
+import com.keepit.clothing.dto.ClothingSearchCondition;
 import com.keepit.clothing.dto.ClothingUpdateRequest;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.clothing.entity.ClothingCategory;
@@ -257,7 +259,7 @@ class ClothingControllerTest {
 	@Test
 	@DisplayName("목록은 커서 없이 기본 size 20으로 조회하고 200과 nextCursor·hasNext를 돌려준다")
 	void 목록_기본값() throws Exception {
-		when(clothingQueryService.getList(null, null, 20))
+		when(clothingQueryService.getList(ClothingSearchCondition.empty(), null, 20))
 				.thenReturn(new ClothingListResponse(List.of(), null, false));
 
 		mockMvc.perform(get(URL))
@@ -272,7 +274,7 @@ class ClothingControllerTest {
 	@Test
 	@DisplayName("카테고리·cursor·size를 그대로 서비스에 넘긴다 (size 최대 50)")
 	void 목록_파라미터_전달() throws Exception {
-		when(clothingQueryService.getList(ClothingCategory.DRESS, 37L, 50))
+		when(clothingQueryService.getList(categoryOnly(ClothingCategory.DRESS), 37L, 50))
 				.thenReturn(new ClothingListResponse(List.of(), 12L, true));
 
 		mockMvc.perform(get(URL).param("category", "DRESS").param("cursor", "37").param("size", "50"))
@@ -280,7 +282,7 @@ class ClothingControllerTest {
 				.andExpect(jsonPath("$.data.nextCursor").value(12))
 				.andExpect(jsonPath("$.data.hasNext").value(true));
 
-		verify(clothingQueryService).getList(ClothingCategory.DRESS, 37L, 50);
+		verify(clothingQueryService).getList(categoryOnly(ClothingCategory.DRESS), 37L, 50);
 	}
 
 	@ParameterizedTest(name = "{0}={1}")
@@ -292,6 +294,75 @@ class ClothingControllerTest {
 				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
 
 		verifyNoInteractions(clothingQueryService);
+	}
+
+	@Test
+	@DisplayName("필터 파라미터를 조건 하나로 모아 넘긴다(다중 값은 반복 파라미터, 검색어는 앞뒤 공백 제거)")
+	void 목록_필터_파라미터_전달() throws Exception {
+		ClothingSearchCondition condition = new ClothingSearchCondition(ClothingCategory.TOP, 14,
+				List.of(ClothingSize.S, ClothingSize.M), List.of(Color.BLACK, Color.NAVY), 0, 20000, "셔츠");
+		when(clothingQueryService.getList(condition, null, 20))
+				.thenReturn(new ClothingListResponse(List.of(), null, false));
+
+		mockMvc.perform(get(URL).param("category", "TOP").param("regionId", "14")
+						.param("sizes", "S").param("sizes", "M").param("sizes", "S")
+						.param("colors", "BLACK").param("colors", "NAVY")
+						.param("minFee", "0").param("maxFee", "20000").param("keyword", "  셔츠 "))
+				.andExpect(status().isOk());
+
+		verify(clothingQueryService).getList(condition, null, 20);
+	}
+
+	@ParameterizedTest(name = "{0}={1}")
+	@CsvSource({"regionId, 0", "regionId, abc", "regionId, 2147483648", "minFee, -1", "maxFee, -1", "minFee, abc", "sizes, XXL",
+			"colors, GOLD", "category, SHOES"})
+	@DisplayName("필터 값이 범위를 벗어나거나 형식이 틀리면 목록·개수 모두 GLOBAL_400_3")
+	void 필터_파라미터_형식_오류(String name, String value) throws Exception {
+		mockMvc.perform(get(URL).param(name, value))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		mockMvc.perform(get(URL + "/count").param(name, value))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+
+		verifyNoInteractions(clothingQueryService);
+	}
+
+	@Test
+	@DisplayName("최소 가격이 최대 가격보다 크거나 검색어가 30자를 넘으면 목록·개수 모두 GLOBAL_400_3")
+	void 필터_값_규칙_오류() throws Exception {
+		String keyword31 = "가".repeat(31);
+		for (String path : List.of(URL, URL + "/count")) {
+			mockMvc.perform(get(path).param("minFee", "20001").param("maxFee", "20000"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+			mockMvc.perform(get(path).param("keyword", keyword31))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		}
+
+		verifyNoInteractions(clothingQueryService);
+	}
+
+	@Test
+	@DisplayName("개수는 목록과 같은 조건으로 서비스에 넘기고 200과 count를 돌려준다")
+	void 개수_조회() throws Exception {
+		ClothingSearchCondition condition = new ClothingSearchCondition(null, null, List.of(ClothingSize.L),
+				List.of(Color.RED), null, 30000, null);
+		when(clothingQueryService.count(condition)).thenReturn(new ClothingCountResponse(7));
+
+		mockMvc.perform(get(URL + "/count").param("sizes", "L").param("colors", "RED").param("maxFee", "30000")
+						.param("keyword", "   "))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data.count").value(7));
+
+		verify(clothingQueryService).count(condition);
+	}
+
+	/** 카테고리만 고른 검색 조건(기존 목록 테스트용). */
+	private static ClothingSearchCondition categoryOnly(ClothingCategory category) {
+		return new ClothingSearchCondition(category, null, null, null, null, null, null);
 	}
 
 	@Test
