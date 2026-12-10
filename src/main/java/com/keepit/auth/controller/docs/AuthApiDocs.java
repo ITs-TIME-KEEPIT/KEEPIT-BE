@@ -58,8 +58,8 @@ public final class AuthApiDocs {
 								schema = @Schema(ref = "#/components/schemas/SuccessResponseLoginResult"),
 								examples = @ExampleObject(
 								name = "AUTHENTICATED", summary = "재발급 성공 (항상 AUTHENTICATED)",
-								description = "재발급은 프로필이 완료된 회원에게만 성공하므로 status는 항상 AUTHENTICATED이고 signupToken은 발급하지 않는다. "
-										+ "실제 응답에서는 값이 없는 signupToken 필드가 생략된다.",
+								description = "재발급은 프로필이 완료된 회원에게만 성공하므로 status는 항상 AUTHENTICATED이다. "
+										+ "발급하지 않는 signupToken은 null이나 빈 문자열이 아니라 응답에서 필드 자체가 생략된다.",
 								value = """
 								{
 								  "success": true,
@@ -71,8 +71,7 @@ public final class AuthApiDocs {
 								    "status": "AUTHENTICATED",
 								    "userId": 42,
 								    "accessToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIs...",
-								    "refreshToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIs...",
-								    "signupToken": ""
+								    "refreshToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIs..."
 								  }
 								}
 								"""))),

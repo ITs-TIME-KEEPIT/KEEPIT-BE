@@ -54,13 +54,13 @@ class AuthApiDocsTest {
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.security.length()").value(1))
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.security[0].keepitRefreshBearerAuth").isArray())
 				.andExpect(jsonPath("$.components.securitySchemes.keepitRefreshBearerAuth.scheme").value("bearer"))
-				// 재발급 성공 예시는 응답 스키마를 유지하면서 AUTHENTICATED만 보여 주고, 발급하지 않는 signupToken은 빈 값으로 둔다.
+				// 재발급 성공 예시는 응답 스키마를 유지하면서 AUTHENTICATED만 보여 주고, 실제 응답처럼 signupToken은 생략한다.
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.responses['200'].content['application/json'].schema['$ref']",
 						Matchers.endsWith("SuccessResponseLoginResult")))
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.responses['200'].content['application/json']"
 						+ ".examples.AUTHENTICATED.value.data.status").value("AUTHENTICATED"))
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.responses['200'].content['application/json']"
-						+ ".examples.AUTHENTICATED.value.data.signupToken").value(""))
+						+ ".examples.AUTHENTICATED.value.data.signupToken").doesNotExist())
 				// 실패 응답은 공통 에러 응답 스키마와 실제 에러 코드 예시를 보여 준다.
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.responses['400'].content['application/json']"
 						+ ".examples.AUTH_400_4.value.code").value("AUTH_400_4"))
