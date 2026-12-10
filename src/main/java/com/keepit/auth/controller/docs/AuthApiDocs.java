@@ -2,13 +2,18 @@ package com.keepit.auth.controller.docs;
 
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.global.config.SwaggerConfig;
+import com.keepit.global.response.ErrorResponse;
 import com.keepit.global.response.SuccessResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 /** 카카오 로그인 API의 Swagger 설명을 컨트롤러 구현과 분리한다. */
@@ -46,10 +51,77 @@ public final class AuthApiDocs {
 				사용한 리프레시 토큰은 교체되므로 재사용할 수 없다.
 				""")
 		@ApiResponses({
-				@ApiResponse(responseCode = "200", description = "새 KEEPIT JWT 액세스 토큰과 리프레시 토큰 발급"),
-				@ApiResponse(responseCode = "400", description = "Authorization 헤더 누락 또는 형식 오류 (AUTH_400_4)"),
-				@ApiResponse(responseCode = "401", description = "무효·만료·교체된 리프레시 토큰 (AUTH_401_3)"),
-				@ApiResponse(responseCode = "403", description = "정지 회원 (AUTH_403_1)")
+				// 응답 타입을 로그인과 공유하므로, 재발급은 항상 AUTHENTICATED만 반환한다는 예시를 직접 보여 준다.
+				@ApiResponse(responseCode = "200", description = "새 KEEPIT JWT 액세스 토큰과 리프레시 토큰 발급",
+						content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+								// content를 직접 지정하면 반환 타입 스키마가 빠지므로 로그인과 같은 응답 스키마를 참조한다.
+								schema = @Schema(ref = "#/components/schemas/SuccessResponseLoginResult"),
+								examples = @ExampleObject(
+								name = "AUTHENTICATED", summary = "재발급 성공 (항상 AUTHENTICATED)",
+								description = "재발급은 프로필이 완료된 회원에게만 성공하므로 status는 항상 AUTHENTICATED이고 signupToken은 발급하지 않는다. "
+										+ "실제 응답에서는 값이 없는 signupToken 필드가 생략된다.",
+								value = """
+								{
+								  "success": true,
+								  "timestamp": "2026-12-10 14:30:00",
+								  "code": "SUCCESS_200",
+								  "httpStatus": 200,
+								  "message": "호출에 성공했습니다.",
+								  "data": {
+								    "status": "AUTHENTICATED",
+								    "userId": 42,
+								    "accessToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIs...",
+								    "refreshToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIs...",
+								    "signupToken": ""
+								  }
+								}
+								"""))),
+				// 실패 응답은 성공 응답 형식이 아니므로 공통 에러 응답 스키마와 실제 에러 코드 예시를 보여 준다.
+				@ApiResponse(responseCode = "400", description = "Authorization 헤더 누락 또는 형식 오류 (AUTH_400_4)",
+						content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+								schema = @Schema(implementation = ErrorResponse.class),
+								examples = @ExampleObject(name = "AUTH_400_4", summary = "리프레시 토큰 누락·형식 오류",
+								description = "Authorization 헤더가 없거나, Bearer만 있거나, Bearer가 두 번 붙는 등 토큰 형식이 아닌 경우다.",
+								value = """
+								{
+								  "success": false,
+								  "timestamp": "2026-12-10 14:30:00",
+								  "code": "AUTH_400_4",
+								  "httpStatus": 400,
+								  "message": "KEEPIT 리프레시 토큰을 입력해 주세요.",
+								  "data": null
+								}
+								"""))),
+				@ApiResponse(responseCode = "401", description = "무효·만료·교체된 리프레시 토큰 (AUTH_401_3)",
+						content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+								schema = @Schema(implementation = ErrorResponse.class),
+								examples = @ExampleObject(name = "AUTH_401_3", summary = "무효·만료·교체된 리프레시 토큰",
+								description = "액세스·등록 토큰을 넣은 경우, 이미 사용한 토큰, 탈퇴·프로필 미완료 회원도 이 응답이다. 카카오 로그인부터 다시 한다.",
+								value = """
+								{
+								  "success": false,
+								  "timestamp": "2026-12-10 14:30:00",
+								  "code": "AUTH_401_3",
+								  "httpStatus": 401,
+								  "message": "유효하지 않은 리프레시 토큰입니다. 다시 로그인해 주세요.",
+								  "data": null
+								}
+								"""))),
+				@ApiResponse(responseCode = "403", description = "정지 회원 (AUTH_403_1)",
+						content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+								schema = @Schema(implementation = ErrorResponse.class),
+								examples = @ExampleObject(name = "AUTH_403_1", summary = "정지 회원",
+								description = "현재 유효한 리프레시 토큰을 가진 정지 회원에게만 반환한다.",
+								value = """
+								{
+								  "success": false,
+								  "timestamp": "2026-12-10 14:30:00",
+								  "code": "AUTH_403_1",
+								  "httpStatus": 403,
+								  "message": "정지된 회원입니다.",
+								  "data": null
+								}
+								""")))
 		})
 		ResponseEntity<SuccessResponse<LoginResult>> refresh(@Parameter(hidden = true) String authorization);
 	}
