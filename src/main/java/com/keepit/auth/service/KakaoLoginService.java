@@ -23,9 +23,12 @@ public class KakaoLoginService {
 	private final JsonMapper json;
 
 	public LoginResult login(String accessToken) {
+		// 비어 있거나 허용되지 않는 문자가 있는 토큰은 카카오에 보내기 전에 거절한다.
 		if (accessToken == null || accessToken.isBlank() || accessToken.chars().anyMatch(c -> c <= 32 || c >= 127)) {
 			throw new BaseException(AuthErrorCode.INVALID_KAKAO_TOKEN_INPUT);
 		}
+
+		// 카카오에서 토큰 정보를 조회하고 인증 실패와 통신 장애를 구분한다.
 		KakaoTokenInfo info;
 		try {
 			info = kakao.getTokenInfo(accessToken);

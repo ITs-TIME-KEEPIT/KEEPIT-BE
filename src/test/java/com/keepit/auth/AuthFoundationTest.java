@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.keepit.TestcontainersConfiguration;
 import com.keepit.auth.service.LoginTokenService;
+import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.security.jwt.JwtProperties;
 import com.keepit.global.security.jwt.JwtTokenProvider;
@@ -12,6 +13,7 @@ import com.keepit.user.repository.RefreshTokenRepository;
 import com.keepit.user.repository.UserRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,7 +57,7 @@ class AuthFoundationTest {
 	@Test
 	void repeatedIssuanceRotatesStoredHashEvenWithinOneSecond() throws Exception {
 		User user = users.saveAndFlush(User.builder().kakaoId("ready").nickname("회원").phone("01012345678").build());
-		LoginTokenService service = new LoginTokenService(jwt, refreshTokens);
+		LoginTokenService service = new LoginTokenService(jwt, refreshTokens, users, Clock.system(ClockConfig.SEOUL));
 		var first = service.issue(user);
 		var second = service.issue(user);
 		assertThat(jwt.isAccessToken(second.accessToken())).isTrue();

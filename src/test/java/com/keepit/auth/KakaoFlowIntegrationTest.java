@@ -1,6 +1,7 @@
 package com.keepit.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,9 +25,12 @@ import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.user.entity.User;
 import com.keepit.user.repository.RefreshTokenRepository;
 import com.keepit.user.repository.UserRepository;
+import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,6 +43,8 @@ import org.springframework.mock.web.MockMultipartFile;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(properties = "kakao.app-id=12345")
 @AutoConfigureMockMvc
@@ -51,10 +57,13 @@ class KakaoFlowIntegrationTest {
 	@Autowired UserRepository users;
 	@Autowired RefreshTokenRepository tokens;
 	@Autowired JdbcTemplate jdbc;
+	@Autowired PlatformTransactionManager transactionManager;
 	@Autowired KakaoMemberService members;
 	@MockitoBean KakaoOAuthClient kakao;
 	@Autowired JsonMapper json;
 	@MockitoBean FileUploader uploader;
+
+	private static final String REFRESH = "/api/v1/auth/kakao/refresh";
 
 	private ResultActions login(long kakaoId) throws Exception {
 		String token = "sdk-token-" + kakaoId;
@@ -74,6 +83,136 @@ class KakaoFlowIntegrationTest {
 		mvc.perform(post("/api/v1/auth/kakao/login")
 				.header(HttpHeaders.AUTHORIZATION, "Basic sdk-token"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_1"));
+	}
+
+	@Test
+	void refreshRotatesKeepitTokensAndRejectsThePreviousRefreshToken() throws Exception {
+		users.saveAndFlush(User.builder().kakaoId("24150").nickname("갱신회원").phone("01012345678").build());
+		var login = members.login("24150");
+
+		var response = mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + login.refreshToken()))
+				.andExpect(status().isOk())
+				.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+				.andExpect(jsonPath("$.data.status").value("AUTHENTICATED"))
+				.andExpect(jsonPath("$.data.userId").value(login.userId().intValue()))
+				.andReturn().getResponse().getContentAsByteArray();
+		var data = json.readTree(response).path("data");
+		String access = data.path("accessToken").asString();
+		String refresh = data.path("refreshToken").asString();
+		assertThat(jwt.isAccessToken(access)).isTrue();
+		assertThat(access).isNotEqualTo(login.accessToken());
+		assertThat(jwt.isRefreshToken(refresh)).isTrue();
+		assertThat(refresh).isNotEqualTo(login.refreshToken());
+
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, login.refreshToken()))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_3"));
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, refresh)).andExpect(status().isOk());
+	}
+
+	@Test
+	void refreshRequiresARefreshToken() throws Exception {
+		mvc.perform(post(REFRESH))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_4"));
+		String access = jwt.createAccessToken(1L, "USER", 1L);
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + access))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_3"));
+	}
+
+	@Test
+	void concurrentRefreshRequestsCanUseTheSameTokenOnlyOnce() throws Exception {
+		users.saveAndFlush(User.builder().kakaoId("24151").nickname("동시갱신").phone("01012345678").build());
+		String refresh = members.login("24151").refreshToken();
+		var pool = Executors.newFixedThreadPool(2);
+		var gate = new CountDownLatch(1);
+		Callable<Integer> request = () -> {
+			gate.await();
+			return mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, refresh))
+					.andReturn().getResponse().getStatus();
+		};
+		try {
+			var first = pool.submit(request);
+			var second = pool.submit(request);
+			gate.countDown();
+			assertThat(List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(200, 401);
+		} finally {
+			pool.shutdownNow();
+		}
+	}
+
+	@Test
+	void refreshWaitsForTheMemberRowLock() throws Exception {
+		// 재발급에 사용할 회원과 토큰을 준비한다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24152").nickname("락대기").phone("01012345678").build());
+		String refresh = members.login("24152").refreshToken();
+		var pool = Executors.newFixedThreadPool(2);
+		var locked = new CountDownLatch(1);
+		var release = new CountDownLatch(1);
+		var requestStarted = new CountDownLatch(1);
+		try {
+			// 별도 트랜잭션에서 회원 행을 잠그고 해제 신호까지 잠금을 유지한다.
+			var lockFuture = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+				users.lockById(user.getId()).orElseThrow();
+				locked.countDown();
+				awaitQuietly(release);
+			}));
+			assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+			// 재발급 스레드가 시작된 뒤 1초 안에 요청이 끝나지 않는지 확인한다.
+			var refreshFuture = pool.submit(() -> {
+				requestStarted.countDown();
+				return mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, refresh))
+						.andReturn().getResponse().getStatus();
+			});
+			assertThat(requestStarted.await(10, TimeUnit.SECONDS)).isTrue();
+			assertThatThrownBy(() -> refreshFuture.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+
+			// 잠금을 해제한 트랜잭션이 끝나면 재발급이 성공하는지 확인한다.
+			release.countDown();
+			lockFuture.get(30, TimeUnit.SECONDS);
+			assertThat(refreshFuture.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+		} finally {
+			// 검증이 실패해도 잠금 해제를 알리고 스레드 풀을 정리한다.
+			release.countDown();
+			pool.shutdownNow();
+		}
+	}
+
+	private static void awaitQuietly(CountDownLatch latch) {
+		// 해제 신호를 최대 10초 기다리고 인터럽트 상태를 복구한다.
+		try {
+			assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	@Test
+	void refreshChecksTheStoredTokenBeforeTheMemberStatus() throws Exception {
+		// 회원을 등록하고 토큰을 한 번 교체해 이전 토큰과 현재 토큰을 준비한다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24153").nickname("정지갱신").phone("01012345678").build());
+		String rotated = members.login("24153").refreshToken();
+		var response = mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, rotated))
+				.andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray();
+		String current = json.readTree(response).path("data").path("refreshToken").asString();
+		String storedHash = tokens.findByUserId(user.getId()).orElseThrow().getTokenHash();
+
+		// 현재 토큰을 유지한 채 회원을 정지한다.
+		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", user.getId());
+
+		// 이전 토큰은 토큰 검증에서 401, 현재 토큰은 회원 상태 검사에서 403을 받는다.
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, rotated))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_3"));
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, current))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_403_1"));
+
+		// 거절된 요청이 저장된 토큰 해시를 바꾸지 않았는지 확인한다.
+		assertThat(tokens.findByUserId(user.getId()).orElseThrow().getTokenHash()).isEqualTo(storedHash);
+
+		// 회원을 활성 상태로 복구하면 현재 토큰으로 재발급할 수 있다.
+		jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?", user.getId());
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, current)).andExpect(status().isOk());
 	}
 
 	@Test

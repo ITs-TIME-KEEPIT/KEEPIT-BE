@@ -37,6 +37,21 @@ public final class AuthApiDocs {
 				@ApiResponse(responseCode = "502", description = "카카오 서버 통신 실패")
 		})
 		ResponseEntity<SuccessResponse<LoginResult>> login(@Parameter(hidden = true) String authorization);
+
+		@Operation(summary = "KEEPIT JWT 토큰 재발급",
+				security = @SecurityRequirement(name = SwaggerConfig.KEEPIT_REFRESH_BEARER_AUTH), description = """
+				KEEPIT 백엔드가 발급한 JWT 리프레시 토큰을 사용해 새 JWT 액세스 토큰과 리프레시 토큰을 발급한다.
+				로그인 또는 프로필 등록 응답의 `refreshToken`을 `Authorization` 헤더에 넣는다. `Bearer` 접두사는 생략할 수 있다.
+				성공하면 응답의 새 `accessToken`과 `refreshToken`을 저장한다.
+				사용한 리프레시 토큰은 교체되므로 재사용할 수 없다.
+				""")
+		@ApiResponses({
+				@ApiResponse(responseCode = "200", description = "새 KEEPIT JWT 액세스 토큰과 리프레시 토큰 발급"),
+				@ApiResponse(responseCode = "400", description = "Authorization 헤더 누락 또는 형식 오류 (AUTH_400_4)"),
+				@ApiResponse(responseCode = "401", description = "무효·만료·교체된 리프레시 토큰 (AUTH_401_3)"),
+				@ApiResponse(responseCode = "403", description = "정지 회원 (AUTH_403_1)")
+		})
+		ResponseEntity<SuccessResponse<LoginResult>> refresh(@Parameter(hidden = true) String authorization);
 	}
 
 }

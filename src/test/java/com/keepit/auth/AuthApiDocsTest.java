@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.keepit.auth.controller.KakaoLoginController;
 import com.keepit.auth.service.KakaoLoginService;
+import com.keepit.auth.service.LoginTokenService;
 import com.keepit.global.config.SwaggerConfig;
 import com.keepit.user.controller.ProfileRegistrationController;
 import com.keepit.user.service.ProfileRegistrationService;
@@ -31,6 +32,7 @@ class AuthApiDocsTest {
 	MockMvc mvc;
 
 	@MockitoBean KakaoLoginService login;
+	@MockitoBean LoginTokenService loginTokens;
 	@MockitoBean ProfileRegistrationService registration;
 
 	@Test
@@ -45,7 +47,13 @@ class AuthApiDocsTest {
 				.andExpect(jsonPath("$.components.securitySchemes.kakaoBearerAuth.type").value("http"))
 				.andExpect(jsonPath("$.components.securitySchemes.kakaoBearerAuth.scheme").value("bearer"))
 				.andExpect(jsonPath("$.security[0].bearerAuth").isArray())
-				// Authorize 창의 두 입력란은 설명으로 넣을 토큰을 구분한다
+				// Authorize 창에서 입력할 토큰을 API별로 구분한다.
+				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.summary").value("KEEPIT JWT 토큰 재발급"))
+				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.description",
+						Matchers.containsString("KEEPIT 백엔드가 발급한 JWT 리프레시 토큰")))
+				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.security.length()").value(1))
+				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/refresh'].post.security[0].keepitRefreshBearerAuth").isArray())
+				.andExpect(jsonPath("$.components.securitySchemes.keepitRefreshBearerAuth.scheme").value("bearer"))
 				.andExpect(jsonPath("$.components.securitySchemes.bearerAuth.description",
 						Matchers.containsString("백엔드가 발급한 KEEPIT JWT")))
 				.andExpect(jsonPath("$.components.securitySchemes.kakaoBearerAuth.description",

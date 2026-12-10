@@ -11,12 +11,13 @@ Authorization: Bearer <카카오 SDK 액세스 토큰>
 
 `Authorization: <카카오 SDK 액세스 토큰>`처럼 `Bearer ` 접두사를 생략할 수도 있다. 요청 본문은 비워 둔다. `Authorization` 헤더가 없거나 형식이 잘못되면 HTTP 400과 `AUTH_400_1`을 반환한다. 예전 형식대로 JSON 본문에만 `accessToken`을 보낸 요청도 이 오류를 반환한다.
 
-Swagger UI의 **Authorize**에는 토큰 입력란이 두 개 있다. 두 입력란 모두 토큰 값만 입력하면 Swagger UI가 헤더에 `Bearer ` 접두사를 붙인다.
+Swagger UI의 **Authorize**에서 토큰 값만 입력하면 Swagger UI가 헤더에 `Bearer ` 접두사를 붙인다.
 
 | 입력란 | 넣을 토큰 | 적용 API |
 |---|---|---|
 | `kakaoBearerAuth` | 카카오가 발급한 accessToken (카카오 SDK 로그인 결과) | `POST /api/v1/auth/kakao/login` 하나 |
-| `bearerAuth` | 백엔드가 발급한 KEEPIT JWT. 로그인 응답의 `accessToken`, 프로필 등록 전에는 `signupToken` | 카카오 로그인을 제외한 모든 API |
+| `bearerAuth` | KEEPIT `accessToken`, 프로필 등록 전에는 `signupToken` | 일반 API와 프로필 등록 |
+| `keepitRefreshBearerAuth` | 로그인 또는 프로필 등록 응답의 KEEPIT `refreshToken` | `POST /api/v1/auth/kakao/refresh` |
 
 백엔드는 카카오 토큰 정보 API로 남은 유효 시간, 회원번호 및 발급 앱 ID를 확인한다. `KAKAO_APP_ID`는 카카오 디벨로퍼스에 표시되는 숫자 앱 ID이며 기본값은 1659627이다. 만료·무효 토큰과 다른 앱의 토큰은 401, 카카오 응답 장애는 502로 처리한다.
 
@@ -28,9 +29,20 @@ Swagger UI의 **Authorize**에는 토큰 입력란이 두 개 있다. 두 입력
 | 로그인·프로필 완료 | 200, data.status = AUTHENTICATED | accessToken과 refreshToken을 보관하고 홈으로 이동 |
 | 보호된 API 호출 | 403, code = AUTH_403_2 | 프로필 화면으로 이동. 등록 토큰이 없거나 만료됐으면 카카오 로그인부터 재개 |
 | 보호된 API 호출 | 403, code = AUTH_403_1 | 정지 안내 |
-| 보호된 API 호출 | 401, code = GLOBAL_401 | 유효한 자격을 확보하도록 로그인 재개. 다른 기기에서 등록을 마친 후 기존 등록 토큰을 사용한 경우도 포함 |
+| 보호된 API 호출 | 401, code = GLOBAL_401 | 보관한 KEEPIT `refreshToken`이 있으면 재발급 요청. 등록 중이거나 재발급이 실패하면 로그인 재개 |
 
 앱 시작·복귀·딥링크 진입 시에도 같은 규칙을 적용한다. 프로필 입력 중 앱을 닫아도 다음 카카오 로그인은 동일한 회원을 찾아 PROFILE_REQUIRED를 반환한다. 앱이 받은 로그인 응답의 data.status로 이동할 화면을 결정한다.
+
+## KEEPIT 토큰 재발급
+
+```http
+POST /api/v1/auth/kakao/refresh
+Authorization: Bearer <KEEPIT refreshToken>
+```
+
+요청 본문은 비워 두며 `Bearer` 접두사는 생략할 수 있다. 성공하면 `data.status=AUTHENTICATED`와 새 `accessToken`, `refreshToken`이 반환된다. 앱은 두 토큰을 함께 저장한다. 기존 리프레시 토큰은 교체되며, 같은 토큰으로 동시에 요청하면 한 건만 성공한다.
+
+헤더가 없거나 형식이 잘못되면 `400 AUTH_400_4`, 토큰이 만료됐거나 더 이상 유효하지 않으면 `401 AUTH_401_3`, 정지 회원은 `403 AUTH_403_1`을 반환한다.
 
 ## 프로필 제출
 
