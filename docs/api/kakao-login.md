@@ -29,7 +29,9 @@ Swagger UI의 **Authorize**에서 토큰 값만 입력하면 Swagger UI가 헤�
 | 로그인·프로필 완료 | 200, data.status = AUTHENTICATED | accessToken과 refreshToken을 보관하고 홈으로 이동 |
 | 보호된 API 호출 | 403, code = AUTH_403_2 | 프로필 화면으로 이동. 등록 토큰이 없거나 만료됐으면 카카오 로그인부터 재개 |
 | 보호된 API 호출 | 403, code = AUTH_403_1 | 정지 안내 |
-| 보호된 API 호출 | 401, code = GLOBAL_401 | 보관한 KEEPIT `refreshToken`이 있으면 재발급 요청. 등록 중이거나 재발급이 실패하면 로그인 재개 |
+| 보호된 API 호출 | 401, code = GLOBAL_401 | 보관한 KEEPIT `refreshToken`이 있으면 재발급 요청. 등록 중이면 로그인 재개 |
+| 토큰 재발급 | 401, code = AUTH_401_3 | 카카오 로그인 재개 |
+| 토큰 재발급 | 403, code = AUTH_403_1 | 로그인을 재개하지 않고 정지 안내 |
 
 앱 시작·복귀·딥링크 진입 시에도 같은 규칙을 적용한다. 프로필 입력 중 앱을 닫아도 다음 카카오 로그인은 동일한 회원을 찾아 PROFILE_REQUIRED를 반환한다. 앱이 받은 로그인 응답의 data.status로 이동할 화면을 결정한다.
 
