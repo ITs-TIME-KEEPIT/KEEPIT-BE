@@ -19,6 +19,7 @@ class JwtTokenProviderTest {
 		assertThat(jwtTokenProvider.validateToken(token)).isTrue();
 		assertThat(jwtTokenProvider.isAccessToken(token)).isTrue();
 		assertThat(jwtTokenProvider.isRefreshToken(token)).isFalse();
+		assertThat(jwtTokenProvider.readRefreshMemberId(token)).isEmpty();
 	}
 
 	@Test
@@ -28,6 +29,15 @@ class JwtTokenProviderTest {
 		assertThat(jwtTokenProvider.validateToken(token)).isTrue();
 		assertThat(jwtTokenProvider.isAccessToken(token)).isFalse();
 		assertThat(jwtTokenProvider.isRefreshToken(token)).isTrue();
+		assertThat(jwtTokenProvider.readRefreshMemberId(token)).hasValue(1L);
+	}
+
+	@Test
+	void 만료된_refresh_토큰에서는_회원_번호를_읽지_않는다() {
+		var expiredIssuer = new JwtTokenProvider(new JwtProperties(SECRET, 60_000L, -60_000L));
+		String expiredRefresh = expiredIssuer.createRefreshToken(1L);
+
+		assertThat(jwtTokenProvider.readRefreshMemberId(expiredRefresh)).isEmpty();
 	}
 
 	@Test

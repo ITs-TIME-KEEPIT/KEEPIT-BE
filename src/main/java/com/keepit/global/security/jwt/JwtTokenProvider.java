@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Date;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.List;
 import javax.crypto.SecretKey;
@@ -51,6 +52,8 @@ public class JwtTokenProvider {
 				.claim(TYPE_CLAIM, ACCESS_TYPE)
 				.claim("sid", sessionId)
 				.claim(ROLE_CLAIM, role)
+				// 같은 초에 재발급하더라도 새 액세스 토큰이 이전 값과 구분되도록 한다.
+				.id(UUID.randomUUID().toString())
 				.issuedAt(now)
 				.expiration(new Date(now.getTime() + accessTokenExpiration))
 				.signWith(secretKey)
@@ -124,6 +127,20 @@ public class JwtTokenProvider {
 
 	public boolean isRefreshToken(String token) {
 		return REFRESH_TYPE.equals(parseClaims(token).get(TYPE_CLAIM, String.class));
+	}
+
+	// 서명·만료·용도를 한 번 확인하고 회원 번호를 읽어 재발급에 사용한다.
+	public OptionalLong readRefreshMemberId(String token) {
+		try {
+			Claims claims = parseClaims(token);
+			if (!REFRESH_TYPE.equals(claims.get(TYPE_CLAIM, String.class)) || claims.getExpiration() == null) {
+				return OptionalLong.empty();
+			}
+			long memberId = Long.parseLong(claims.getSubject());
+			return memberId > 0 ? OptionalLong.of(memberId) : OptionalLong.empty();
+		} catch (JwtException | IllegalArgumentException exception) {
+			return OptionalLong.empty();
+		}
 	}
 
 	public record RequestIdentity(long memberId, boolean signup, Long sessionId) {}

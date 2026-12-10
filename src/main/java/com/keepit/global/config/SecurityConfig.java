@@ -21,9 +21,10 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
 	private static final PathPatternRequestMatcher.Builder PATHS = PathPatternRequestMatcher.withDefaults();
-	// 프로필 API는 등록 토큰을 서비스에서 검사하므로 일반 액세스 인증 경로와 분리한다.
+	// 로그인·재발급·프로필 등록은 각 서비스가 용도에 맞는 토큰을 검사한다.
 	private static final RequestMatcher PUBLIC_OR_REGISTRATION = new OrRequestMatcher(
 			PATHS.matcher(HttpMethod.POST, "/api/v1/auth/kakao/login"),
+			PATHS.matcher(HttpMethod.POST, "/api/v1/auth/kakao/refresh"),
 			PATHS.matcher(HttpMethod.POST, "/api/v1/users/profile"),
 			PATHS.matcher("/swagger-ui.html"), PATHS.matcher("/swagger-ui/**"),
 			PATHS.matcher("/v3/api-docs/**"), PATHS.matcher("/actuator/health"));
