@@ -5,9 +5,14 @@ import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
 import com.keepit.clothing.entity.ClothingColor;
 import com.keepit.clothing.entity.ClothingStatus;
+import com.keepit.clothing.entity.ClothingUnavailablePeriod;
+import com.keepit.rental.entity.Rental;
+import com.keepit.rental.entity.RentalStatus;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -15,6 +20,7 @@ import org.springframework.data.jpa.domain.Specification;
  * 홈 옷 목록·결과 개수의 조회 조건(Specification). 목록과 개수가 matching 하나를 함께 써서 조건이 어긋나지 않게 한다.
  * 커서(idLessThan)와 지역 함께 가져오기(fetchRegion)는 목록에만 붙인다(개수 쿼리에 fetch join을 쓰면 실패한다).
  * TODO: 데이터가 늘면 (status, category, id) 커서 조회용 인덱스 검토 (마이그레이션 필요). 제목 검색은 앞에 %가 붙어 인덱스를 못 쓴다
+ * TODO: 대여 불가 기간에 종료일 없는(무기한) 기간을 허용하게 되면(마이그레이션 필요) 날짜 조건에 end_date is null도 넣는다
  */
 public final class ClothingSearchSpecs {
 
@@ -26,8 +32,10 @@ public final class ClothingSearchSpecs {
 
 	/**
 	 * 대여 가능(AVAILABLE)·미삭제 옷 중 조건에 맞는 옷. 값이 없는 조건은 걸지 않는다.
+	 * inProgress는 날짜 필터에서 날짜를 막는 진행 중 거래 상태(호출하는 서비스가 clothing 규칙으로 넘긴다).
 	 */
-	public static Specification<Clothing> matching(ClothingSearchCondition condition) {
+	public static Specification<Clothing> matching(ClothingSearchCondition condition,
+			Collection<RentalStatus> inProgress) {
 		return (root, query, cb) -> {
 			// 기본 조건: 대여 가능하고 삭제되지 않은 옷만
 			List<Predicate> predicates = new ArrayList<>();
@@ -70,6 +78,31 @@ public final class ClothingSearchSpecs {
 			if (condition.keyword() != null) {
 				String pattern = "%" + escapeLike(condition.keyword()) + "%";
 				predicates.add(cb.like(root.get("title"), pattern, LIKE_ESCAPE));
+			}
+
+			// 날짜: 고른 기간과 하루라도 겹치는(양 끝 포함) 대여 불가 기간이나 진행 중 거래가 있는 옷은 뺀다.
+			// 택배 버퍼·예약 간격은 보지 않는다. 정확한 판단은 신청 단계의 대여 파트 검증이 한다(#57 결정)
+			if (condition.hasDateRange()) {
+				LocalDate start = condition.startDate();
+				LocalDate end = condition.endDate();
+
+				Subquery<Integer> blocked = query.subquery(Integer.class);
+				var period = blocked.from(ClothingUnavailablePeriod.class);
+				blocked.select(cb.literal(1))
+						.where(cb.equal(period.get("clothing"), root),
+								cb.lessThanOrEqualTo(period.get("startDate"), end),
+								cb.greaterThanOrEqualTo(period.get("endDate"), start));
+				predicates.add(cb.not(cb.exists(blocked)));
+
+				// 대여 파트 코드는 고치지 않고 Rental 엔티티를 읽기만 한다
+				Subquery<Integer> reserved = query.subquery(Integer.class);
+				var rental = reserved.from(Rental.class);
+				reserved.select(cb.literal(1))
+						.where(cb.equal(rental.get("clothing"), root),
+								rental.get("status").in(inProgress),
+								cb.lessThanOrEqualTo(rental.get("startDate"), end),
+								cb.greaterThanOrEqualTo(rental.get("endDate"), start));
+				predicates.add(cb.not(cb.exists(reserved)));
 			}
 
 			return cb.and(predicates.toArray(Predicate[]::new));

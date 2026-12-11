@@ -7,13 +7,14 @@ import com.keepit.clothing.entity.ClothingSize;
 import com.keepit.clothing.entity.Color;
 import com.keepit.global.exception.BaseException;
 import com.keepit.global.response.code.ErrorResponseCode;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * 홈 목록 검색 조건의 값 정리와 규칙 확인(#56).
+ * 홈 목록 검색 조건의 값 정리와 규칙 확인(#56, 날짜 #57).
  */
 class ClothingSearchConditionTest {
 
@@ -62,6 +63,48 @@ class ClothingSearchConditionTest {
 		assertThat(of(null, null, 20000, 20000, null).minFee()).isEqualTo(20000);
 		assertThat(of(null, null, 30000, null, null).maxFee()).isNull();
 		assertThat(of(null, null, null, 0, null).maxFee()).isZero();
+	}
+
+	private static ClothingSearchCondition dates(LocalDate startDate, LocalDate endDate) {
+		return new ClothingSearchCondition(null, null, null, null, null, null, null, startDate, endDate);
+	}
+
+	@Test
+	@DisplayName("날짜는 둘 다 있거나 둘 다 없어야 하고, 한쪽만 있으면 GLOBAL_400_3")
+	void 날짜_한쪽만() {
+		LocalDate day = LocalDate.of(2026, 12, 12);
+
+		assertThatThrownBy(() -> dates(day, null))
+				.isInstanceOf(BaseException.class)
+				.extracting("responseCode").isEqualTo(ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER);
+		assertThatThrownBy(() -> dates(null, day))
+				.isInstanceOf(BaseException.class)
+				.extracting("responseCode").isEqualTo(ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER);
+		assertThat(dates(null, null).hasDateRange()).isFalse();
+		assertThat(ClothingSearchCondition.empty().hasDateRange()).isFalse();
+	}
+
+	@Test
+	@DisplayName("시작일이 종료일보다 뒤면 GLOBAL_400_3, 같은 날 하루는 통과")
+	void 날짜_순서() {
+		LocalDate day = LocalDate.of(2026, 12, 12);
+
+		assertThatThrownBy(() -> dates(day.plusDays(1), day))
+				.isInstanceOf(BaseException.class)
+				.extracting("responseCode").isEqualTo(ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER);
+		assertThat(dates(day, day).hasDateRange()).isTrue();
+	}
+
+	@Test
+	@DisplayName("기간은 양 끝 포함 7일까지 되고 8일이면 GLOBAL_400_3 (RENT-410)")
+	void 날짜_최대_기간() {
+		LocalDate start = LocalDate.of(2026, 12, 28);
+
+		assertThat(ClothingSearchCondition.MAX_DATE_FILTER_DAYS).isEqualTo(7);
+		assertThat(dates(start, start.plusDays(6)).endDate()).as("해를 넘겨 7일").isEqualTo(LocalDate.of(2027, 1, 3));
+		assertThatThrownBy(() -> dates(start, start.plusDays(7)))
+				.isInstanceOf(BaseException.class)
+				.extracting("responseCode").isEqualTo(ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER);
 	}
 
 }

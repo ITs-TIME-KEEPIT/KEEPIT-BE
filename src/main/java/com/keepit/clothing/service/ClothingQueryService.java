@@ -18,8 +18,12 @@ import com.keepit.clothing.repository.ClothingPhotoRepository;
 import com.keepit.clothing.repository.ClothingRepository;
 import com.keepit.clothing.repository.ClothingSearchSpecs;
 import com.keepit.clothing.repository.ClothingUnavailablePeriodRepository;
+import com.keepit.global.exception.BaseException;
+import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.global.s3.FileUploader;
 import com.keepit.user.entity.User;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +55,7 @@ public class ClothingQueryService {
 	private final ClothingColorRepository colorRepository;
 	private final ClothingUnavailablePeriodRepository unavailablePeriodRepository;
 	private final FileUploader fileUploader;
+	private final Clock clock;
 
 	/**
 	 * 대여 가능(AVAILABLE)·미삭제 옷 중 조건에 맞는 옷을 최신 등록순(id 내림차순)으로 size개씩 준다(커서 방식).
@@ -58,9 +63,11 @@ public class ClothingQueryService {
 	 * 전체 개수는 세지 않는다(count가 같은 조건으로 따로 센다).
 	 */
 	public ClothingListResponse getList(ClothingSearchCondition condition, Long cursor, int size) {
+		validateNotPast(condition);
+
 		// 개수와 같은 조건에 커서·지역 함께 가져오기를 더해 id 내림차순으로 size개 가져온다(Slice가 하나 더 읽어 다음 묶음 여부를 판단).
 		// 정렬은 Pageable에 담는다(slice(Pageable)은 Pageable의 정렬을 쓴다)
-		Specification<Clothing> spec = ClothingSearchSpecs.matching(condition)
+		Specification<Clothing> spec = ClothingSearchSpecs.matching(condition, ClothingRentalStatuses.IN_PROGRESS)
 				.and(ClothingSearchSpecs.idLessThan(cursor))
 				.and(ClothingSearchSpecs.fetchRegion());
 		Slice<Clothing> slice = clothingRepository.findBy(spec,
@@ -82,8 +89,18 @@ public class ClothingQueryService {
 	 * 목록과 같은 조건에 맞는 옷 개수(필터 시트 "N개 옷 보기", 검색 결과 개수). 쿼리는 count 1번.
 	 */
 	public ClothingCountResponse count(ClothingSearchCondition condition) {
+		validateNotPast(condition);
+
 		// 목록과 같은 조건만 쓰고 커서·지역 함께 가져오기는 붙이지 않는다
-		return new ClothingCountResponse(clothingRepository.count(ClothingSearchSpecs.matching(condition)));
+		return new ClothingCountResponse(clothingRepository.count(
+				ClothingSearchSpecs.matching(condition, ClothingRentalStatuses.IN_PROGRESS)));
+	}
+
+	/** 날짜 필터의 시작일이 오늘(KST) 이전이면 파라미터 오류. 오늘은 허용한다(신청 규칙과 같음). */
+	private void validateNotPast(ClothingSearchCondition condition) {
+		if (condition.hasDateRange() && condition.startDate().isBefore(LocalDate.now(clock))) {
+			throw new BaseException(ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER);
+		}
 	}
 
 	/**

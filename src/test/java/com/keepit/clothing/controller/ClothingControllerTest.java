@@ -345,6 +345,46 @@ class ClothingControllerTest {
 	}
 
 	@Test
+	@DisplayName("날짜는 yyyy-MM-dd로 받아 목록·개수 조건에 함께 넘긴다")
+	void 날짜_파라미터_전달() throws Exception {
+		ClothingSearchCondition condition = new ClothingSearchCondition(null, null, null, null, null, null, null,
+				LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 18));
+		when(clothingQueryService.getList(condition, null, 20))
+				.thenReturn(new ClothingListResponse(List.of(), null, false));
+		when(clothingQueryService.count(condition)).thenReturn(new ClothingCountResponse(2));
+
+		mockMvc.perform(get(URL).param("startDate", "2026-12-12").param("endDate", "2026-12-18"))
+				.andExpect(status().isOk());
+		mockMvc.perform(get(URL + "/count").param("startDate", "2026-12-12").param("endDate", "2026-12-18"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.count").value(2));
+
+		verify(clothingQueryService).getList(condition, null, 20);
+		verify(clothingQueryService).count(condition);
+	}
+
+	@ParameterizedTest(name = "startDate={0}, endDate={1}")
+	@CsvSource(value = {"2026-12-12, NULL", "NULL, 2026-12-12", "2026-12-13, 2026-12-12", "2026-12-12, 2026-12-19",
+			"2026-13-01, 2026-12-12", "abc, 2026-12-12", "2026/12/12, 2026/12/13"}, nullValues = "NULL")
+	@DisplayName("날짜를 한쪽만 보내거나, 뒤집혔거나, 7일을 넘거나, 형식이 틀리면 목록·개수 모두 GLOBAL_400_3")
+	void 날짜_파라미터_오류(String startDate, String endDate) throws Exception {
+		for (String path : List.of(URL, URL + "/count")) {
+			var request = get(path);
+			if (startDate != null) {
+				request.param("startDate", startDate);
+			}
+			if (endDate != null) {
+				request.param("endDate", endDate);
+			}
+			mockMvc.perform(request)
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		}
+
+		verifyNoInteractions(clothingQueryService);
+	}
+
+	@Test
 	@DisplayName("개수는 목록과 같은 조건으로 서비스에 넘기고 200과 count를 돌려준다")
 	void 개수_조회() throws Exception {
 		ClothingSearchCondition condition = new ClothingSearchCondition(null, null, List.of(ClothingSize.L),

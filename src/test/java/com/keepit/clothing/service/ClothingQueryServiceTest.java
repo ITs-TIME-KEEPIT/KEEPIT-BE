@@ -22,11 +22,13 @@ import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.clothing.exception.ClothingErrorCode;
 import com.keepit.clothing.exception.ClothingException;
+import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.s3.LocalFileUploader;
 import com.keepit.region.entity.Region;
 import com.keepit.user.entity.User;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,6 +39,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -46,12 +50,25 @@ import org.springframework.test.context.ActiveProfiles;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfiguration.class, JpaConfig.class, ClothingQueryService.class, LocalFileUploader.class})
+@Import({TestcontainersConfiguration.class, JpaConfig.class, ClothingQueryService.class, LocalFileUploader.class,
+		ClothingQueryServiceTest.FixedClockConfig.class})
 @ActiveProfiles("test")
 class ClothingQueryServiceTest {
 
 	private static final int MAPO = 14;
 	private static final LocalDateTime BASE = LocalDateTime.of(2026, 11, 19, 10, 0);
+	private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 10, 12, 0);
+
+	/** 조회 서비스에 넣는 고정 Clock(KST). 날짜 필터의 "오늘"이 TODAY가 된다. */
+	@TestConfiguration
+	static class FixedClockConfig {
+
+		@Bean
+		Clock clock() {
+			return Clock.fixed(NOW.atZone(ClockConfig.SEOUL).toInstant(), ClockConfig.SEOUL);
+		}
+
+	}
 
 	@Autowired
 	private TestEntityManager em;
