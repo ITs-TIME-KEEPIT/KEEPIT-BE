@@ -1,6 +1,9 @@
 jwt:
   secret: test-secret-key-must-be-at-least-32-bytes-long!!
 
+# 테스트 중 미연결 사진 정리 스케줄이 실행되지 않게 끈다("-" = cron 비활성, #72)
+keepit.image.cleanup-cron: "-"
+
 # [AWS 보류]
 # aws:
 #   s3:
