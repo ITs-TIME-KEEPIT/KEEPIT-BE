@@ -98,6 +98,21 @@ class AuthApiDocsTest {
 	}
 
 	@Test
+	void profileRegistrationDocumentsAuthenticatedSuccess() throws Exception {
+		// 공용 로그인 스키마를 쓰면서도 등록 성공에 실제로 오는 필드만 예시에 표시하는지 확인한다.
+		String content = "$.paths['/api/v1/users/profile'].post.responses['200'].content";
+		String mediaType = content + "['application/json']";
+		String example = mediaType + ".examples.AUTHENTICATED.value";
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath(content + "['*/*']").doesNotHaveJsonPath())
+				.andExpect(jsonPath(mediaType + ".schema['$ref']").value("#/components/schemas/SuccessResponseLoginResult"))
+				.andExpect(jsonPath(example + ".code").value("SUCCESS_200"))
+				.andExpect(jsonPath(example + ".data.status").value("AUTHENTICATED"))
+				.andExpect(jsonPath(example + ".data.signupToken").doesNotHaveJsonPath());
+	}
+
+	@Test
 	void profileRegistrationDocumentsRequiredAgreementsAndErrorExamples() throws Exception {
 		// 생성된 OpenAPI 응답에서 인라인 스키마와 컴포넌트 참조를 모두 읽을 수 있게 한다.
 		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
@@ -153,7 +168,9 @@ class AuthApiDocsTest {
 		assertThat(examples.propertyNames()).containsExactlyInAnyOrderElementsOf(expected.keySet());
 		expected.forEach((name, code) -> {
 			var example = examples.path(name);
-			assertThat(example.path("summary").asString()).isEqualTo(code.getMessage());
+			// 드롭다운에서 코드로 찾고 상황에 맞는 안내를 읽을 수 있어야 한다.
+			assertThat(example.path("summary").asString()).startsWith(name + " · ");
+			assertThat(example.path("description").asString()).as("%s 예시 설명", name).isNotBlank();
 			var value = example.path("value");
 			assertThat(List.copyOf(value.propertyNames()))
 					.containsExactly("success", "timestamp", "code", "httpStatus", "message", "data");

@@ -1,6 +1,7 @@
 package com.keepit.global.swagger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.global.response.code.ErrorResponseCode;
@@ -50,6 +51,43 @@ class ApiErrorCodesCustomizerTest {
 	}
 
 	@Test
+	void prefixesEnumMessageWithCodeWhenNoSummaryIsDeclared() throws Exception {
+		// 별도 요약이 없는 API도 코드로 찾을 수 있고 응답 메시지를 안내로 사용한다.
+		var result = customizer.customize(new Operation(), handler("withErrorCodes")).getResponses();
+		var example = result.get("400").getContent().get("application/json").getExamples().get("AUTH_400_3");
+
+		assertThat(example.getSummary()).isEqualTo("AUTH_400_3 · " + AuthErrorCode.INVALID_PHONE.getMessage());
+	}
+
+	@Test
+	void prefixesDetailSummaryWithCode() throws Exception {
+		// API가 지정한 짧은 상황 이름을 코드와 함께 표시한다.
+		var result = customizer.customize(new Operation(), handler("withErrorCodes")).getResponses();
+		var example = result.get("400").getContent().get("application/json").getExamples().get("AUTH_400_2");
+
+		assertThat(example.getSummary()).isEqualTo("AUTH_400_2 · 닉네임 입력 오류");
+	}
+
+	@Test
+	void appliesDetailDescriptionToMatchingExample() throws Exception {
+		// 화면 안내는 지정한 코드의 예시에만 붙는다.
+		var result = customizer.customize(new Operation(), handler("withErrorCodes")).getResponses();
+		var examples = result.get("400").getContent().get("application/json").getExamples();
+
+		assertThat(examples.get("AUTH_400_2").getDescription()).isEqualTo("닉네임을 고쳐 다시 제출한다.");
+		assertThat(examples.get("AUTH_400_3").getDescription()).isNull();
+	}
+
+	@Test
+	void rejectsDetailsForUndeclaredCodes() throws Exception {
+		// 코드 선언이 비어 있어도 잘못 붙인 설명을 무시하지 않는다.
+		var handlerMethod = handler("withUndeclaredDetail");
+		assertThatThrownBy(() -> customizer.customize(new Operation(), handlerMethod))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("AUTH_400_2");
+	}
+
+	@Test
 	void keepsExistingDescriptionAndReplacesContentForDocumentedStatus() throws Exception {
 		// 코드 목록을 붙여도 앱에 필요한 안내와 기존 성공 응답은 유지한다.
 		var success = new ApiResponse().description("성공");
@@ -75,7 +113,9 @@ class ApiErrorCodesCustomizerTest {
 		@ApiErrorCodes(
 				auth = {AuthErrorCode.INVALID_SIGNUP_TOKEN, AuthErrorCode.INVALID_PHONE, AuthErrorCode.INVALID_NICKNAME},
 				image = {ImageErrorCode.IMAGE_UPLOAD_FAILED, ImageErrorCode.UNSUPPORTED_IMAGE_FORMAT},
-				global = {ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER})
+				global = {ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER},
+				details = @ApiErrorCodes.Detail(code = "AUTH_400_2", summary = "닉네임 입력 오류",
+						description = "닉네임을 고쳐 다시 제출한다."))
 		void withErrorCodes();
 	}
 
@@ -85,5 +125,9 @@ class ApiErrorCodesCustomizerTest {
 		public void withErrorCodes() {}
 
 		public void withoutErrorCodes() {}
+
+		// 유효한 코드라도 이 API에서 선언하지 않았으면 문서 생성이 실패해야 한다.
+		@ApiErrorCodes(details = @ApiErrorCodes.Detail(code = "AUTH_400_2", summary = "닉네임 입력 오류"))
+		public void withUndeclaredDetail() {}
 	}
 }

@@ -21,4 +21,16 @@ public @interface ApiErrorCodes {
 	ImageErrorCode[] image() default {};
 
 	ErrorResponseCode[] global() default {};
+
+	// 같은 오류 코드라도 API마다 발생 상황과 앱의 다음 동작을 다르게 안내할 수 있다.
+	Detail[] details() default {};
+
+	@interface Detail {
+
+		String code();
+
+		String summary() default "";
+
+		String description() default "";
+	}
 }
