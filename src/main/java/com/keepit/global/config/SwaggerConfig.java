@@ -1,5 +1,8 @@
 package com.keepit.global.config;
 
+import com.keepit.global.response.ErrorResponse;
+import com.keepit.global.swagger.ApiErrorCodesCustomizer;
+import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -16,7 +19,17 @@ public class SwaggerConfig {
 	public static final String KEEPIT_REFRESH_BEARER_AUTH = "keepitRefreshBearerAuth";
 
 	@Bean
+	public ApiErrorCodesCustomizer apiErrorCodesCustomizer() {
+		// 오류 코드를 선언한 API에 상태별 스키마와 예시를 적용한다.
+		return new ApiErrorCodesCustomizer();
+	}
+
+	@Bean
 	public OpenAPI openAPI() {
+		// 수동 오류 문서가 없어도 자동 생성된 ErrorResponse 참조를 해석할 수 있게 한다.
+		Components components = new Components();
+		ModelConverters.getInstance().read(ErrorResponse.class).forEach(components::addSchemas);
+
 		// 일반 API 인증을 기본으로 두고 로그인과 재발급에 각 토큰 입력을 제공한다.
 		return new OpenAPI()
 				.info(new Info()
@@ -24,7 +37,7 @@ public class SwaggerConfig {
 						.description("KEEPIT 백엔드 API 문서")
 						.version("v1"))
 				.addSecurityItem(new SecurityRequirement().addList(BEARER_AUTH))
-				.components(new Components()
+				.components(components
 						// Authorize 창에서 토큰별 용도를 구분한다.
 						.addSecuritySchemes(BEARER_AUTH, new SecurityScheme()
 								.type(SecurityScheme.Type.HTTP)

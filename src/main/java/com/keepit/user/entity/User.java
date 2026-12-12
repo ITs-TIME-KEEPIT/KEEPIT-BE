@@ -42,6 +42,13 @@ public class User extends BaseTimeEntity {
 	@Column(length = 20)
 	private String phone;
 
+	// 등록 요청에서 확인한 두 필수 동의의 서버 시각을 저장한다.
+	@Column(name = "terms_agreed_at")
+	private LocalDateTime termsAgreedAt;
+
+	@Column(name = "privacy_agreed_at")
+	private LocalDateTime privacyAgreedAt;
+
 	@Enumerated(EnumType.STRING)
 	@JdbcTypeCode(SqlTypes.VARCHAR)
 	@Column(nullable = false, length = 30)
@@ -92,6 +99,12 @@ public class User extends BaseTimeEntity {
 			deletedAt = null;
 			deleteReason = null;
 		}
+	}
+
+	// 같은 요청에서 확인한 두 동의에 하나의 시각을 기록한다.
+	public void recordRequiredAgreements(LocalDateTime agreedAt) {
+		this.termsAgreedAt = agreedAt;
+		this.privacyAgreedAt = agreedAt;
 	}
 
 	// 로그인·재로그인 모두 DB에 저장된 두 필수값으로 화면을 결정한다.

@@ -13,6 +13,8 @@ public enum AuthErrorCode implements BaseResponseCode {
 	INVALID_NICKNAME("AUTH_400_2", HttpStatus.BAD_REQUEST, "닉네임은 허용된 문자로 2~10자를 입력해 주세요."),
 	INVALID_PHONE("AUTH_400_3", HttpStatus.BAD_REQUEST, "전화번호는 0부터 9까지의 숫자 1~20자리로 입력해 주세요."),
 	INVALID_REFRESH_TOKEN_INPUT("AUTH_400_4", HttpStatus.BAD_REQUEST, "KEEPIT 리프레시 토큰을 입력해 주세요."),
+	// 앱이 같은 프로필 화면에서 두 필수 동의를 다시 요청할 수 있게 한다.
+	REQUIRED_AGREEMENT_MISSING("AUTH_400_5", HttpStatus.BAD_REQUEST, "서비스 이용약관과 개인정보 처리방침에 모두 동의해 주세요."),
 	INVALID_SIGNUP_TOKEN("AUTH_401_2", HttpStatus.UNAUTHORIZED, "프로필 등록을 위해 다시 로그인해 주세요."),
 	INVALID_REFRESH_TOKEN("AUTH_401_3", HttpStatus.UNAUTHORIZED, "유효하지 않은 리프레시 토큰입니다. 다시 로그인해 주세요."),
 	NICKNAME_TAKEN("AUTH_409_2", HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요."),

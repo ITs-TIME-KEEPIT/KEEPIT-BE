@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -23,15 +24,20 @@ import com.keepit.global.oauth.kakao.KakaoOAuthClient;
 import com.keepit.global.oauth.kakao.dto.KakaoTokenInfo;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import com.keepit.user.repository.RefreshTokenRepository;
 import com.keepit.user.repository.UserRepository;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -43,8 +49,10 @@ import org.springframework.mock.web.MockMultipartFile;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 
 @SpringBootTest(properties = "kakao.app-id=12345")
 @AutoConfigureMockMvc
@@ -283,30 +291,222 @@ class KakaoFlowIntegrationTest {
 
 	private static final String PROFILE = "/api/v1/users/profile";
 
+	private static MockMultipartHttpServletRequestBuilder agreedProfileRequest() {
+		// 동의와 무관한 등록 시나리오는 요청마다 두 필수값을 갖춘 새 폼을 만든다.
+		return multipart(PROFILE).param("termsAgreed", "true").param("privacyAgreed", "true");
+	}
+
+	private static MockMultipartFile validProfilePhoto() {
+		// 동의 검사에 도달하지 않으면 실제 업로드까지 진행할 수 있는 JPEG를 사용한다.
+		return new MockMultipartFile("profileImage", "face.jpg", "image/jpeg",
+				new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49});
+	}
+
+	@ParameterizedTest
+	@CsvSource(textBlock = """
+			24161, true, false
+			24163, true, 0
+			24164, true, no
+			24165, true, off
+			24167, false, true
+			24169, 0, true
+			24170, no, true
+			24171, off, true
+			""")
+	void rejectsFalseRequiredAgreementsWithoutSideEffects(
+			String kakaoId, String termsAgreed, String privacyAgreed) throws Exception {
+		// 두 동의 필드를 모두 보내 false로 변환된 값이 서비스에서 거절되는지 확인한다.
+		String signup = members.login(kakaoId).signupToken();
+		var request = multipart(PROFILE).file(validProfilePhoto())
+				.header("Authorization", "Bearer " + signup)
+				.param("nickname", "동의" + kakaoId).param("phone", "01012345678")
+				.param("termsAgreed", termsAgreed).param("privacyAgreed", privacyAgreed);
+		mvc.perform(request).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_5"));
+		assertRegistrationUnchanged(jwt.getMemberId(signup));
+	}
+
+	@ParameterizedTest
+	@CsvSource(textBlock = """
+			24160, nickname
+			24166, phone
+			24172, termsAgreed
+			24173, privacyAgreed
+			""")
+	void rejectsEachMissingRequiredFieldWithoutSideEffects(String kakaoId, String missingField) throws Exception {
+		// 유효한 폼에서 필수 필드를 하나씩 빼 바인딩 단계에서 거절되는지 확인한다.
+		String signup = members.login(kakaoId).signupToken();
+		var request = multipart(PROFILE).file(validProfilePhoto()).header("Authorization", "Bearer " + signup);
+		Map.of("nickname", "동의" + kakaoId, "phone", "01012345678", "termsAgreed", "true", "privacyAgreed", "true")
+				.forEach((name, value) -> {
+					if (!name.equals(missingField)) {
+						request.param(name, value);
+					}
+				});
+		mvc.perform(request).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		assertRegistrationUnchanged(jwt.getMemberId(signup));
+	}
+
+	@ParameterizedTest
+	@CsvSource(textBlock = """
+			24162, true, ''
+			24168, '', true
+			24174, '  ', true
+			""")
+	void rejectsRequiredAgreementsThatConvertToNull(String kakaoId, String termsAgreed, String privacyAgreed)
+			throws Exception {
+		// 빈 문자열이나 공백은 Boolean null로 변환돼 필수 파라미터 누락으로 처리된다.
+		String signup = members.login(kakaoId).signupToken();
+		mvc.perform(multipart(PROFILE).file(validProfilePhoto()).header("Authorization", "Bearer " + signup)
+				.param("nickname", "동의" + kakaoId).param("phone", "01012345678")
+				.param("termsAgreed", termsAgreed).param("privacyAgreed", privacyAgreed))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"))
+				.andExpect(result -> assertThat(result.getResolvedException())
+						.isInstanceOfSatisfying(MissingServletRequestParameterException.class,
+								exception -> assertThat(exception.isMissingAfterConversion()).isTrue()));
+		assertRegistrationUnchanged(jwt.getMemberId(signup));
+	}
+
+	private void assertRegistrationUnchanged(Long userId) {
+		// 거절된 폼은 저장소를 호출하지 않고 프로필, 동의 시각, 세션을 비워 둔다.
+		verifyNoInteractions(uploader);
+		User saved = users.findById(userId).orElseThrow();
+		assertThat(saved.getNickname()).isNull();
+		assertThat(saved.getPhone()).isNull();
+		assertThat(saved.getProfileImageKey()).isNull();
+		assertThat(saved.getTermsAgreedAt()).isNull();
+		assertThat(saved.getPrivacyAgreedAt()).isNull();
+		assertThat(tokens.findByUserId(userId)).isEmpty();
+	}
+
+	@ParameterizedTest
+	@CsvSource(textBlock = """
+			24176, TRUE
+			24177, yes
+			24178, on
+			24179, 1
+			24180, ' true '
+			""")
+	void acceptsSpringBooleanSpellingsOfTrue(String kakaoId, String agreement) throws Exception {
+		// 두 필드가 모두 true로 변환되면 등록을 완료한다.
+		String signup = members.login(kakaoId).signupToken();
+		Long userId = jwt.getMemberId(signup);
+		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + signup)
+				.param("nickname", "동의" + kakaoId).param("phone", "01012345678")
+				.param("termsAgreed", agreement).param("privacyAgreed", agreement))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"));
+
+		// 등록이 완료되면 두 동의에 같은 서버 시각이 기록된다.
+		User saved = users.findById(userId).orElseThrow();
+		assertThat(saved.getTermsAgreedAt()).isNotNull().isEqualTo(saved.getPrivacyAgreedAt());
+	}
+
+	@Test
+	void unparseableAgreementIsRejectedBeforeRegistrationChecks() throws Exception {
+		// 토큰과 사진이 유효해도 동의 값을 변환할 수 없으면 요청 파라미터 오류로 응답한다.
+		String signup = members.login("24181").signupToken();
+		Long userId = jwt.getMemberId(signup);
+		mvc.perform(multipart(PROFILE).file(validProfilePhoto()).header("Authorization", "Bearer " + signup)
+				.param("nickname", "동의변환실패").param("phone", "01012345678")
+				.param("termsAgreed", "abc").param("privacyAgreed", "true"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+
+		// 파라미터 변환에서 거절되면 사진 업로드, 프로필 저장, 동의 기록, 세션 발급이 일어나지 않는다.
+		assertRegistrationUnchanged(userId);
+
+		// 동의 값 변환은 컨트롤러 진입 전에 실행되므로 토큰이 없어도 같은 400이 우선하는 것이 의도된 동작이다.
+		mvc.perform(multipart(PROFILE).param("nickname", "동의변환실패").param("phone", "01012345678")
+				.param("termsAgreed", "abc").param("privacyAgreed", "true"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+	}
+
+	@Test
+	void existingRegistrationErrorsTakePrecedenceOverInvalidConsent() throws Exception {
+		// 등록 토큰과 입력값 오류는 같은 잘못된 동의가 들어와도 기존 코드로 응답한다.
+		String signup = members.login("24175").signupToken();
+		Long userId = jwt.getMemberId(signup);
+		String bearer = "Bearer " + signup;
+		mvc.perform(invalidAgreementProfileRequest().param("nickname", "동의우선순위").param("phone", "01012345678"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_2"));
+		mvc.perform(invalidAgreementProfileRequest().header("Authorization", bearer)
+				.param("nickname", "<b>").param("phone", "01012345678"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
+		mvc.perform(invalidAgreementProfileRequest().header("Authorization", bearer)
+				.param("nickname", "동의우선순위").param("phone", "010-1234-5678"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_3"));
+
+		// 토큰을 발급받은 뒤 회원이 정지되거나 탈퇴하면 현재 상태를 먼저 검사한다.
+		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", userId);
+		mvc.perform(invalidAgreementProfileRequest().header("Authorization", bearer)
+				.param("nickname", "동의우선순위").param("phone", "01012345678"))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_403_1"));
+		jdbc.update("UPDATE users SET status='DELETED', deleted_at=NOW(6) WHERE id=?", userId);
+		mvc.perform(invalidAgreementProfileRequest().header("Authorization", bearer)
+				.param("nickname", "동의우선순위").param("phone", "01012345678"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_2"));
+
+		// 새 등록 토큰으로 완료한 계정은 같은 토큰을 재제출하면 완료 오류를 반환한다.
+		String fresh = members.login("24175").signupToken();
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + fresh)
+				.param("nickname", "동의우선순위").param("phone", "01012345678")).andExpect(status().isOk());
+		mvc.perform(invalidAgreementProfileRequest().header("Authorization", "Bearer " + fresh)
+				.param("nickname", "동의우선순위").param("phone", "01012345678"))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_1"));
+	}
+
+	private static MockMultipartHttpServletRequestBuilder invalidAgreementProfileRequest() {
+		// 두 값을 모두 보내 바인딩을 통과한 뒤 서비스의 오류 우선순위를 확인한다.
+		return multipart(PROFILE).param("termsAgreed", "false").param("privacyAgreed", "true");
+	}
+
 	@Test
 	void submitOptionalPhotoAndLoginAgain() throws Exception {
-		var pending = members.login("24110");
-		String bearer = "Bearer " + pending.signupToken();
-		mvc.perform(multipart(PROFILE).header("Authorization", bearer).param("phone", "  "))
-				.andExpect(status().isBadRequest());
+		// 프로필 등록 전에는 두 필수 동의에 대한 시각이 없어야 한다.
+		String signup = members.login("24110").signupToken();
+		Long userId = jwt.getMemberId(signup);
+		String bearer = "Bearer " + signup;
+		User before = users.findById(userId).orElseThrow();
+		assertThat(before.getTermsAgreedAt()).isNull();
+		assertThat(before.getPrivacyAgreedAt()).isNull();
+
+		// 닉네임과 전화번호 검증에 실패하면 프로필이 미완료 상태로 남는다.
+		mvc.perform(agreedProfileRequest().header("Authorization", bearer)
+				.param("nickname", "").param("phone", "01012345678"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
+		mvc.perform(agreedProfileRequest().header("Authorization", bearer)
+				.param("nickname", "새회원").param("phone", "  "))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_3"));
 		assertThat(users.findByKakaoId("24110").orElseThrow().isProfileComplete()).isFalse();
-		mvc.perform(multipart(PROFILE).header("Authorization", bearer).param("nickname", " 새회원 ").param("phone", "01012345678"))
+
+		// 사진을 생략해도 두 동의에 같은 서버 시각을 기록하고 로그인을 완료한다.
+		mvc.perform(agreedProfileRequest().header("Authorization", bearer)
+				.param("nickname", " 새회원 ").param("phone", "01012345678"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"));
-		assertThat(users.findByKakaoId("24110").orElseThrow().getNickname()).isEqualTo("새회원");
-		mvc.perform(multipart(PROFILE).header("Authorization", bearer).param("nickname", "덮어쓰기").param("phone", "01099990000"))
-				.andExpect(status().isConflict());
+		User registered = users.findById(userId).orElseThrow();
+		assertThat(registered.getNickname()).isEqualTo("새회원");
+		assertThat(registered.getTermsAgreedAt()).isNotNull().isEqualTo(registered.getPrivacyAgreedAt());
+
+		// 같은 토큰으로 다시 제출해도 두 시각은 유지되고 이후 로그인은 완료 상태다.
+		mvc.perform(agreedProfileRequest().header("Authorization", bearer)
+				.param("nickname", "덮어쓰기").param("phone", "01099990000"))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_1"));
+		User afterRetry = users.findById(userId).orElseThrow();
+		assertThat(afterRetry.getTermsAgreedAt()).isEqualTo(registered.getTermsAgreedAt());
+		assertThat(afterRetry.getPrivacyAgreedAt()).isEqualTo(registered.getPrivacyAgreedAt());
 		login(24110).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"));
 	}
 
 	@Test
 	void emptyBrowserFileInputIsOptionalButNamedEmptyFileIsRejected() throws Exception {
+		// 동의를 마친 요청으로 파일명이 있는 빈 사진을 제출해 파일 검증을 확인한다.
 		String token = "Bearer " + members.login("24115").signupToken();
 		var damaged = new MockMultipartFile("profileImage", "empty.jpg", "image/jpeg", new byte[0]);
-		mvc.perform(multipart(PROFILE).file(damaged).header("Authorization", token)
+		mvc.perform(agreedProfileRequest().file(damaged).header("Authorization", token)
 				.param("nickname", "닉네임").param("phone", "01012345678"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("IMAGE_400_1"));
+		// 브라우저에서 파일을 선택하지 않은 경우는 사진 없이 등록한다.
 		var noSelection = new MockMultipartFile("profileImage", "", "application/octet-stream", new byte[0]);
-		mvc.perform(multipart(PROFILE).file(noSelection).header("Authorization", token)
+		mvc.perform(agreedProfileRequest().file(noSelection).header("Authorization", token)
 				.param("nickname", "닉네임").param("phone", "01012345678"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"));
 	}
@@ -316,24 +516,30 @@ class KakaoFlowIntegrationTest {
 		User user = users.saveAndFlush(User.builder().kakaoId("24111").build());
 		String old = members.login("24111").signupToken();
 		jdbc.update("UPDATE users SET status='DELETED', deleted_at=NOW(6), delete_reason='탈퇴' WHERE id=?", user.getId());
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + old)
+		// 동의가 유효해도 탈퇴 전 토큰은 쓸 수 없고 새로 발급한 토큰만 복구할 수 있다.
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + old)
 				.param("nickname", "복구").param("phone", "01012345678")).andExpect(status().isUnauthorized());
 		String fresh = members.login("24111").signupToken();
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + fresh)
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + fresh)
 				.param("nickname", "복구").param("phone", "01012345678")).andExpect(status().isOk());
 		assertThat(users.findById(user.getId()).orElseThrow().getDeletedAt()).isNull();
 	}
 
 	@Test
 	void rollbackAlsoDeletesNewPhoto() throws Exception {
+		// 유효한 등록 폼에 대해 저장소가 컬럼보다 긴 키를 반환하도록 준비한다.
 		String signup = members.login("24112").signupToken();
-		var photo = new MockMultipartFile("profileImage", "face.jpg", "image/jpeg", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49});
 		String oversizedKey = "p".repeat(256);
 		when(uploader.upload(any(), org.mockito.ArgumentMatchers.eq("profiles"))).thenReturn(oversizedKey);
-		// 저장소가 컬럼보다 긴 키를 반환할 때 실제 DB 커밋 실패를 유도한다.
-		mvc.perform(multipart(PROFILE).file(photo).header("Authorization", "Bearer " + signup)
+		// 필수 동의와 사진을 제출한 뒤 DB 저장에서 실패하도록 한다.
+		mvc.perform(agreedProfileRequest().file(validProfilePhoto()).header("Authorization", "Bearer " + signup)
 				.param("nickname", "롤백").param("phone", "01012345678")).andExpect(status().isInternalServerError());
-		assertThat(users.findByKakaoId("24112").orElseThrow().isProfileComplete()).isFalse();
+
+		// 프로필과 두 동의 시각이 롤백되며 새 사진과 로그인 세션도 남지 않는다.
+		User saved = users.findByKakaoId("24112").orElseThrow();
+		assertThat(saved.isProfileComplete()).isFalse();
+		assertThat(saved.getTermsAgreedAt()).isNull();
+		assertThat(saved.getPrivacyAgreedAt()).isNull();
 		verify(uploader).delete(oversizedKey);
 		assertThat(tokens.findByUserId(jwt.getMemberId(signup))).isEmpty();
 	}
@@ -365,9 +571,15 @@ class KakaoFlowIntegrationTest {
 	@Test
 	void profileRequiresSignupCredential() throws Exception {
 		User user = users.saveAndFlush(User.builder().kakaoId("24121").build());
-		mvc.perform(multipart(PROFILE)).andExpect(status().isUnauthorized());
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + jwt.createAccessToken(user.getId(), "USER", 1L)))
-				.andExpect(status().isUnauthorized());
+		// 필수 필드를 갖췄을 때 헤더 누락과 액세스 토큰 사용은 등록 토큰 오류로 응답한다.
+		mvc.perform(agreedProfileRequest().param("nickname", "새회원").param("phone", "01012345678"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_2"));
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + jwt.createAccessToken(user.getId(), "USER", 1L))
+				.param("nickname", "새회원").param("phone", "01012345678"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_2"));
+		// 필수 필드도 빠졌다면 토큰 검사에 앞서 바인딩 단계에서 거절된다.
+		mvc.perform(multipart(PROFILE)).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
 		mvc.perform(get("/api/v1/auth/unknown")).andExpect(status().isUnauthorized());
 	}
 
@@ -375,7 +587,7 @@ class KakaoFlowIntegrationTest {
 	void keepitTokensAcceptOptionalCaseInsensitiveBearerScheme() throws Exception {
 		// 등록 토큰은 Bearer 없이 보내도 프로필 등록에 쓸 수 있다.
 		String signup = members.login("24125").signupToken();
-		var registered = mvc.perform(multipart(PROFILE).header("Authorization", signup)
+		var registered = mvc.perform(agreedProfileRequest().header("Authorization", signup)
 				.param("nickname", "접두사생략").param("phone", "01012345678"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"))
 				.andReturn().getResponse();
@@ -389,7 +601,7 @@ class KakaoFlowIntegrationTest {
 		// 다른 스킴이나 공백이 섞인 값은 토큰으로 보지 않는다.
 		mvc.perform(get("/api/v1/clothes").header("Authorization", "Basic " + access))
 				.andExpect(status().isUnauthorized());
-		mvc.perform(multipart(PROFILE).header("Authorization", "Basic " + members.login("24126").signupToken())
+		mvc.perform(agreedProfileRequest().header("Authorization", "Basic " + members.login("24126").signupToken())
 				.param("nickname", "거부").param("phone", "01012345678"))
 				.andExpect(status().isUnauthorized());
 	}
@@ -405,7 +617,8 @@ class KakaoFlowIntegrationTest {
 		var second = login(24130).andExpect(status().isOk()).andReturn().getResponse();
 		String signup = json.readTree(second.getContentAsByteArray()).get("data").get("signupToken").asString();
 		assertThat(jwt.getMemberId(signup)).isEqualTo(userId);
-		var submitted = mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + signup)
+		// 두 번째 토큰으로 동의와 프로필을 제출하면 처음 생성된 회원으로 로그인한다.
+		var submitted = mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + signup)
 				.param("nickname", "완료회원").param("phone", "01012345678"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.data.userId").value(userId)).andReturn().getResponse();
 		String savedHash = tokens.findByUserId(userId).orElseThrow().getTokenHash();
@@ -424,9 +637,10 @@ class KakaoFlowIntegrationTest {
 		String signup = members.login("24131").signupToken();
 		var gate = new CountDownLatch(1);
 		var pool = Executors.newFixedThreadPool(2);
+		// 서로 다른 폼 빌더로 유효한 요청 두 건을 동시에 제출한다.
 		java.util.concurrent.Callable<Integer> submit = () -> {
 			gate.await();
-			return mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + signup)
+			return mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + signup)
 					.param("nickname", "동시제출").param("phone", "01012345678")).andReturn().getResponse().getStatus();
 		};
 		try {
@@ -447,13 +661,14 @@ class KakaoFlowIntegrationTest {
 		String token = members.login("24135").signupToken();
 		String name = "𠮷김·’N-e\u0301_'";
 		assertThat(name.codePointCount(0, name.length())).isEqualTo(10);
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + token)
+		// 필수 동의를 포함해 닉네임 길이 경계와 전화번호 원문 보존을 확인한다.
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", " 𠮷 ").param("phone", "00123456"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + token)
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", name + "김").param("phone", "00123456"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + token)
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", " " + name + " ").param("phone", "00123456")).andExpect(status().isOk());
 		var saved = users.findByKakaoId("24135").orElseThrow();
 		assertThat(saved.getNickname()).isEqualTo(name);
@@ -502,20 +717,24 @@ class KakaoFlowIntegrationTest {
 	}
 
 	private ResultActions register(String token, String nickname) throws Exception {
-		return mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + token)
+		// 닉네임 중복이 있는지 확인할 수 있도록 다른 필드는 유효한 값으로 제출한다.
+		return mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", nickname).param("phone", "01000000000"));
 	}
 
 	@Test
 	void rejectsMarkupControlsAndNonAsciiPhoneCharacters() throws Exception {
 		String token = "Bearer " + members.login("24136").signupToken();
-		for (String nickname : java.util.List.of("<b>이름</b>", "이름\n끝", "이름\u202E끝", "   ")) {
-			mvc.perform(multipart(PROFILE).header("Authorization", token)
-					.param("nickname", nickname).param("phone", "01012345678")).andExpect(status().isBadRequest());
+		// 동의를 갖춘 폼에서 닉네임과 전화번호의 금지 문자를 각각 확인한다.
+		for (String nickname : List.of("<b>이름</b>", "이름\n끝", "이름\u202E끝", "   ")) {
+			mvc.perform(agreedProfileRequest().header("Authorization", token)
+					.param("nickname", nickname).param("phone", "01012345678"))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
 		}
-		for (String phone : java.util.List.of(" 0101234", "0101234 ", "010-1234", "+8210", "１２３", "١٢٣", "01\n02")) {
-			mvc.perform(multipart(PROFILE).header("Authorization", token)
-					.param("nickname", "이름").param("phone", phone)).andExpect(status().isBadRequest());
+		for (String phone : List.of("", " 0101234", "0101234 ", "010-1234", "+8210", "１２３", "١٢٣", "01\n02")) {
+			mvc.perform(agreedProfileRequest().header("Authorization", token)
+					.param("nickname", "이름").param("phone", phone))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_3"));
 		}
 		assertThat(users.findByKakaoId("24136").orElseThrow().isProfileComplete()).isFalse();
 	}
@@ -542,8 +761,15 @@ class KakaoFlowIntegrationTest {
 
 	@Test
 	void rejoiningKeepsOldDevicesSignedOut() throws Exception {
-		User user = users.saveAndFlush(User.builder().kakaoId("24132").nickname("첫가입").phone("01012345678").build());
+		// 기존 동의 시각과 로그인 세션을 준비해 재가입 실패와 성공 시 상태를 비교한다.
+		LocalDateTime previousAgreement = LocalDateTime.of(2020, 1, 1, 0, 0);
+		User user = User.builder().kakaoId("24132").nickname("첫가입").phone("01012345678").build();
+		user.recordRequiredAgreements(previousAgreement);
+		users.saveAndFlush(user);
 		String beforeDeletion = members.login("24132").accessToken();
+		var previousSession = tokens.findByUserId(user.getId()).orElseThrow();
+
+		// 세션 식별자가 없는 구형 토큰이 거절되는 상태에서 회원을 탈퇴 처리한다.
 		var secret = io.jsonwebtoken.security.Keys.hmacShaKeyFor("test-secret-key-must-be-at-least-32-bytes-long!!"
 				.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		String legacyAccess = io.jsonwebtoken.Jwts.builder().subject(user.getId().toString()).claim("type", "access")
@@ -552,9 +778,30 @@ class KakaoFlowIntegrationTest {
 		mvc.perform(get("/api/v1/clothes").header("Authorization", "Bearer " + legacyAccess)).andExpect(status().isUnauthorized());
 		jdbc.update("UPDATE users SET status='DELETED',deleted_at=NOW(6) WHERE id=?", user.getId());
 		var restore = members.login("24132");
-		var restored = mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + restore.signupToken())
+		String bearer = "Bearer " + restore.signupToken();
+
+		// 한 동의가 거부되면 탈퇴 상태, 이전 동의 시각, 기존 세션 행을 유지한다.
+		mvc.perform(multipart(PROFILE).header("Authorization", bearer)
+				.param("nickname", "재가입").param("phone", "01077778888")
+				.param("termsAgreed", "false").param("privacyAgreed", "true"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_5"));
+		User stillDeleted = users.findById(user.getId()).orElseThrow();
+		assertThat(stillDeleted.getStatus()).isEqualTo(UserStatus.DELETED);
+		assertThat(stillDeleted.getTermsAgreedAt()).isEqualTo(previousAgreement);
+		assertThat(stillDeleted.getPrivacyAgreedAt()).isEqualTo(previousAgreement);
+		var unchangedSession = tokens.findByUserId(user.getId()).orElseThrow();
+		assertThat(unchangedSession.getId()).isEqualTo(previousSession.getId());
+		assertThat(unchangedSession.getTokenHash()).isEqualTo(previousSession.getTokenHash());
+
+		// 두 동의를 다시 보내면 같은 등록 토큰으로 계정을 복구하고 두 시각을 새로 기록한다.
+		var restored = mvc.perform(agreedProfileRequest().header("Authorization", bearer)
 				.param("nickname", "재가입").param("phone", "01077778888")).andExpect(status().isOk())
 				.andReturn().getResponse();
+		User rejoined = users.findById(user.getId()).orElseThrow();
+		assertThat(rejoined.getStatus()).isEqualTo(UserStatus.ACTIVE);
+		assertThat(rejoined.getTermsAgreedAt()).isAfter(previousAgreement).isEqualTo(rejoined.getPrivacyAgreedAt());
+
+		// 이전 기기의 액세스 토큰은 계속 거절되고 재가입에서 받은 토큰만 사용할 수 있다.
 		String newAccess = json.readTree(restored.getContentAsByteArray()).get("data").get("accessToken").asString();
 		mvc.perform(get("/api/v1/clothes").header("Authorization", "Bearer " + beforeDeletion))
 				.andExpect(status().isUnauthorized());
@@ -569,7 +816,8 @@ class KakaoFlowIntegrationTest {
 				.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		String expired = io.jsonwebtoken.Jwts.builder().subject(user.getId().toString()).claim("type", "signup")
 				.claim("registration", user.registrationContext()).expiration(new java.util.Date(1)).signWith(secret).compact();
-		mvc.perform(multipart(PROFILE).header("Authorization", "Bearer " + expired)
+		// 동의가 유효해도 만료된 토큰은 프로필이나 세션을 바꾸지 못한다.
+		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + expired)
 				.param("nickname", "회원").param("phone", "01012345678")).andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("AUTH_401_2"));
 		assertThat(users.findById(user.getId()).orElseThrow().isProfileComplete()).isFalse();

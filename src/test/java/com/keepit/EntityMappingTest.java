@@ -2,6 +2,7 @@ package com.keepit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
@@ -50,6 +51,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
@@ -66,6 +68,8 @@ class EntityMappingTest {
 
 	@Autowired
 	private TestEntityManager em;
+	@Autowired
+	private JdbcTemplate jdbc;
 
 	private User owner;
 	private User borrower;
@@ -160,6 +164,43 @@ class EntityMappingTest {
 		User foundOwner = em.find(User.class, owner.getId());
 		assertThat(foundOwner.getRole()).isEqualTo(UserRole.USER);
 		assertThat(foundOwner.getStatus()).isEqualTo(UserStatus.ACTIVE);
+	}
+
+	@Test
+	void userAgreementColumnsAreNullableDatetimeWithMicrosecondPrecision() {
+		// Flyway가 두 동의 컬럼을 마이크로초 정밀도의 nullable DATETIME으로 만들었는지 확인한다.
+		var columns = jdbc.query("""
+				SELECT COLUMN_NAME, DATA_TYPE, DATETIME_PRECISION, IS_NULLABLE
+				FROM information_schema.columns
+				WHERE table_schema = DATABASE() AND table_name = 'users'
+				  AND column_name IN ('terms_agreed_at', 'privacy_agreed_at')
+				""", (row, index) -> tuple(row.getString("COLUMN_NAME"), row.getString("DATA_TYPE"),
+				row.getInt("DATETIME_PRECISION"), row.getString("IS_NULLABLE")));
+		assertThat(columns).containsExactlyInAnyOrder(
+				tuple("terms_agreed_at", "datetime", 6, "YES"),
+				tuple("privacy_agreed_at", "datetime", 6, "YES"));
+
+		// 등록을 마치지 않은 새 회원은 DB에서 조회해도 두 동의 시각이 비어 있어야 한다.
+		Long userId = em.persistAndFlush(User.builder().kakaoId("pending-agreements").build()).getId();
+		em.clear();
+		User pending = em.find(User.class, userId);
+		assertThat(pending.getTermsAgreedAt()).isNull();
+		assertThat(pending.getPrivacyAgreedAt()).isNull();
+	}
+
+	@Test
+	void recordsBothRequiredAgreementsAtTheSuppliedTime() {
+		// 이미 저장된 회원에 마이크로초가 포함된 고정 시각으로 두 동의를 기록한다.
+		User pending = em.persistAndFlush(User.builder().kakaoId("record-agreements").build());
+		LocalDateTime agreedAt = NOW.withNano(123_456_000);
+		pending.recordRequiredAgreements(agreedAt);
+		em.flush();
+		em.clear();
+
+		// 영속성 컨텍스트를 비운 뒤 DB에서 읽어 두 값과 마이크로초가 보존됐는지 확인한다.
+		User saved = em.find(User.class, pending.getId());
+		assertThat(saved.getTermsAgreedAt()).isEqualTo(agreedAt);
+		assertThat(saved.getPrivacyAgreedAt()).isEqualTo(agreedAt);
 	}
 
 	@Test

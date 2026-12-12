@@ -25,10 +25,12 @@ public class ProfileRegistrationController implements UserProfileApiDocs {
 	@Override
 	public ResponseEntity<SuccessResponse<LoginResult>> register(
 			@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-			@RequestParam(required = false) String nickname, @RequestParam(required = false) String phone,
+			// 필수 입력이 빠지거나 동의 값이 Boolean으로 변환되지 않으면 서비스 호출 전에 거절한다.
+			@RequestParam String nickname, @RequestParam String phone,
+			@RequestParam Boolean termsAgreed, @RequestParam Boolean privacyAgreed,
 			@RequestParam(required = false) MultipartFile profileImage) {
 		// 저장이 커밋된 후에만 일반 로그인 토큰을 캐시할 수 없는 응답으로 반환한다.
-		var result = registration.register(authorization, nickname, phone, profileImage);
+		var result = registration.register(authorization, nickname, phone, termsAgreed, privacyAgreed, profileImage);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok(result));
 	}
 
