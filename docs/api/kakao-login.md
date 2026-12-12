@@ -27,6 +27,7 @@ Swagger UI의 **Authorize**에서 토큰 값만 입력하면 Swagger UI가 헤�
 |---|---|---|
 | 로그인 성공 | 200, data.status = PROFILE_REQUIRED | signupToken을 등록에만 사용하고 프로필 생성 화면으로 이동 |
 | 로그인·프로필 완료 | 200, data.status = AUTHENTICATED | accessToken과 refreshToken을 보관하고 홈으로 이동 |
+| 프로필 제출 | 400, code = AUTH_400_5 | 같은 프로필 화면에서 두 필수 동의를 확인하고 다시 제출 |
 | 보호된 API 호출 | 403, code = AUTH_403_2 | 프로필 화면으로 이동. 등록 토큰이 없거나 만료됐으면 카카오 로그인부터 재개 |
 | 보호된 API 호출 | 403, code = AUTH_403_1 | 정지 안내 |
 | 보호된 API 호출 | 401, code = GLOBAL_401 | 보관한 KEEPIT `refreshToken`이 있으면 재발급 요청. 등록 중이면 로그인 재개 |
@@ -48,7 +49,30 @@ Authorization: Bearer <KEEPIT refreshToken>
 
 ## 프로필 제출
 
-앱은 `POST /api/v1/users/profile`에 `multipart/form-data`로 프로필을 제출한다. 요청 헤더에 `Authorization: Bearer <signupToken>`을 보낸다. nickname은 유니코드 문자·결합문자·숫자, ASCII 공백, 점(.), 밑줄(_), 하이픈(-), 가운뎃점(·), 아포스트로피(' 또는 ’)를 허용한다. 앞뒤 공백을 제거한 닉네임은 유니코드 코드 포인트 기준 2~10자여야 한다. phone은 입력한 원문이 ASCII 숫자 1~20자리여야 한다. profileImage는 선택이며 JPEG·PNG 파일을 받을 수 있다. 앱은 400에서 입력을 수정하고, 401에서 로그인을 재개한다. 409에서 앱은 응답 코드를 확인한다. `AUTH_409_1`이면 등록이 끝났으므로 다시 로그인한다. `AUTH_409_2`이면 프로필 입력 화면에서 다른 닉네임으로 다시 제출한다.
+앱은 `POST /api/v1/users/profile`에 `multipart/form-data`로 프로필을 제출한다. 요청 헤더에 `Authorization: Bearer <signupToken>`을 보낸다.
+
+| 필드 | 필수 여부 | 값 |
+|---|---|---|
+| `nickname` | 필수 | 앞뒤 공백 제거 후 유니코드 코드 포인트 기준 2~10자. 유니코드 문자·결합문자·숫자, ASCII 공백, 점(.), 밑줄(_), 하이픈(-), 가운뎃점(·), 아포스트로피(' 또는 ’)를 허용한다. |
+| `phone` | 필수 | 입력 원문 그대로 ASCII 숫자 1~20자리 |
+| `termsAgreed` | 필수 | 서비스 이용약관에 동의하면 `true`를 보낸다. |
+| `privacyAgreed` | 필수 | 개인정보 처리방침에 동의하면 `true`를 보낸다. |
+| `profileImage` | 선택 | JPEG·PNG 파일. 확장자는 실제 파일 형식과 같아야 한다. |
+
+```bash
+curl -X POST 'https://api.example.com/api/v1/users/profile' \
+  -H "Authorization: Bearer ${SIGNUP_TOKEN}" \
+  -F 'nickname=새회원' \
+  -F 'phone=01012345678' \
+  -F 'termsAgreed=true' \
+  -F 'privacyAgreed=true'
+```
+
+네 필수 필드 중 하나라도 빠지면 등록 토큰을 검사하기 전에 `400 GLOBAL_400_3`을 반환한다. 동의 필드에 빈 문자열, 공백만 있는 값 또는 불리언으로 해석할 수 없는 값을 보내도 같은 오류를 반환한다.
+
+닉네임이나 전화번호를 빈 값, 공백 또는 잘못된 형식으로 보내면 서비스에서 각각 `400 AUTH_400_2`, `400 AUTH_400_3`을 반환한다. 등록하려면 두 필수 동의에 `true`를 보낸다. 등록 토큰·프로필 입력·회원 상태 검사를 통과한 뒤 동의 값 중 하나라도 `false`로 해석되면 `400 AUTH_400_5`를 반환한다.
+
+400이면 앱은 같은 화면에서 해당 입력을 수정하고 두 필수 동의를 다시 확인한 뒤 제출한다. 401이면 로그인을 재개한다. 409에서는 응답 코드를 확인한다. `AUTH_409_1`이면 등록이 끝났으므로 다시 로그인한다. `AUTH_409_2`이면 프로필 입력 화면에서 다른 닉네임으로 다시 제출한다.
 
 이전 형식의 액세스 토큰을 쓰던 앱은 401 응답 시 카카오 로그인을 한 번 다시 진행한다. 일반 재로그인은 다른 기기의 액세스 토큰 유효 기간을 유지하며, 탈퇴 후 재가입하면 이전 기기의 액세스 토큰은 무효화된다.
 

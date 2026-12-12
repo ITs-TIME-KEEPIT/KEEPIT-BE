@@ -1,15 +1,23 @@
 package com.keepit.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.auth.controller.KakaoLoginController;
+import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.auth.service.KakaoLoginService;
 import com.keepit.auth.service.LoginTokenService;
 import com.keepit.global.config.SwaggerConfig;
+import com.keepit.global.response.code.BaseResponseCode;
+import com.keepit.global.response.code.ErrorResponseCode;
+import com.keepit.image.exception.ImageErrorCode;
 import com.keepit.user.controller.ProfileRegistrationController;
 import com.keepit.user.service.ProfileRegistrationService;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
 import org.springdoc.core.configuration.SpringDocConfiguration;
@@ -21,6 +29,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @WebMvcTest({KakaoLoginController.class, ProfileRegistrationController.class})
 @AutoConfigureMockMvc(addFilters = false)
@@ -30,6 +40,8 @@ class AuthApiDocsTest {
 
 	@Autowired
 	MockMvc mvc;
+	@Autowired
+	JsonMapper json;
 
 	@MockitoBean KakaoLoginService login;
 	@MockitoBean LoginTokenService loginTokens;
@@ -83,5 +95,75 @@ class AuthApiDocsTest {
 				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.summary").value("회원 프로필 등록"))
 				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.tags[0]").value("Users"))
 				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.requestBody.content['multipart/form-data']").exists());
+	}
+
+	@Test
+	void profileRegistrationDocumentsRequiredAgreementsAndErrorExamples() throws Exception {
+		// 생성된 OpenAPI 응답에서 인라인 스키마와 컴포넌트 참조를 모두 읽을 수 있게 한다.
+		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray();
+		var document = json.readTree(response);
+		var operation = document.path("paths").path("/api/v1/users/profile").path("post");
+		var requestBody = operation.path("requestBody");
+		var schema = requestBody.path("content").path("multipart/form-data").path("schema");
+		if (schema.has("$ref")) {
+			schema = document.at(schema.path("$ref").asString().substring(1));
+		}
+
+		// 두 동의는 불리언 필수값이고, 사진은 선택 파일로 안내하는지 확인한다.
+		assertThat(requestBody.path("required").asBoolean()).isTrue();
+		assertThat(schema.path("required")).extracting(node -> node.asString())
+				.containsExactlyInAnyOrder("nickname", "phone", "termsAgreed", "privacyAgreed");
+		var properties = schema.path("properties");
+		for (String name : Set.of("termsAgreed", "privacyAgreed")) {
+			var agreement = properties.path(name);
+			assertThat(agreement.path("type").asString()).isEqualTo("boolean");
+			assertThat(agreement.path("example").asString()).isEqualTo("true");
+		}
+		assertThat(properties.path("profileImage").path("format").asString()).isEqualTo("binary");
+
+		// 폼 필드가 쿼리에도 노출되면 클라이언트가 잘못된 위치에 값을 보낼 수 있다.
+		var fields = Set.of("nickname", "phone", "termsAgreed", "privacyAgreed", "profileImage");
+		assertThat(operation.path("parameters")).noneMatch(parameter ->
+				"query".equals(parameter.path("in").asString()) && fields.contains(parameter.path("name").asString()));
+
+		// 앱이 상태와 코드에 맞는 안내를 고를 수 있도록 공개된 예시 집합과 본문을 확인한다.
+		assertThat(document.at("/components/schemas/ErrorResponse/properties").isObject()).isTrue();
+		var responses = operation.path("responses");
+		assertErrorExamples(responses.path("400"), Map.of(
+				"AUTH_400_2", AuthErrorCode.INVALID_NICKNAME,
+				"AUTH_400_3", AuthErrorCode.INVALID_PHONE,
+				"AUTH_400_5", AuthErrorCode.REQUIRED_AGREEMENT_MISSING,
+				"IMAGE_400_1", ImageErrorCode.IMAGE_FILE_REQUIRED,
+				"IMAGE_400_2", ImageErrorCode.UNSUPPORTED_IMAGE_FORMAT,
+				"GLOBAL_400_3", ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER));
+		assertErrorExamples(responses.path("401"), Map.of("AUTH_401_2", AuthErrorCode.INVALID_SIGNUP_TOKEN));
+		assertErrorExamples(responses.path("403"), Map.of("AUTH_403_1", AuthErrorCode.SUSPENDED));
+		assertErrorExamples(responses.path("409"), Map.of(
+				"AUTH_409_1", AuthErrorCode.PROFILE_COMPLETED,
+				"AUTH_409_2", AuthErrorCode.NICKNAME_TAKEN));
+		assertErrorExamples(responses.path("500"), Map.of("IMAGE_500_1", ImageErrorCode.IMAGE_UPLOAD_FAILED));
+	}
+
+	private void assertErrorExamples(JsonNode response, Map<String, BaseResponseCode> expected) {
+		// 스키마 참조와 실제 응답의 필드 순서까지 확인해 수동 예시와의 차이를 잡는다.
+		var mediaType = response.at("/content/application~1json");
+		assertThat(mediaType.path("schema").path("$ref").asString()).isEqualTo("#/components/schemas/ErrorResponse");
+		var examples = mediaType.path("examples");
+		assertThat(examples.propertyNames()).containsExactlyInAnyOrderElementsOf(expected.keySet());
+		expected.forEach((name, code) -> {
+			var example = examples.path(name);
+			assertThat(example.path("summary").asString()).isEqualTo(code.getMessage());
+			var value = example.path("value");
+			assertThat(List.copyOf(value.propertyNames()))
+					.containsExactly("success", "timestamp", "code", "httpStatus", "message", "data");
+			assertThat(value.path("success").isBoolean()).isTrue();
+			assertThat(value.path("success").asBoolean()).isFalse();
+			assertThat(value.path("timestamp").asString()).isEqualTo("2026-12-10 14:30:00");
+			assertThat(value.path("code").asString()).isEqualTo(code.getCode());
+			assertThat(value.path("message").asString()).isEqualTo(code.getMessage());
+			assertThat(value.path("httpStatus").asInt()).isEqualTo(code.getHttpStatus().value());
+			assertThat(value.path("data").isNull()).isTrue();
+		});
 	}
 }

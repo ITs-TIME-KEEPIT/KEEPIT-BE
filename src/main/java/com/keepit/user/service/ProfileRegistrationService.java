@@ -10,6 +10,8 @@ import com.keepit.image.service.ImageFileStorage;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.repository.UserRepository;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
@@ -30,14 +32,18 @@ public class ProfileRegistrationService {
 	private final UserRepository users;
 	private final LoginTokenService tokens;
 	private final ImageFileStorage storage;
+	// 애플리케이션이 사용하는 서버 시계로 동의 시각을 기록한다.
+	private final Clock clock;
 
 	@Transactional
-	public LoginResult register(String authorization, String nickname, String phone, MultipartFile image) {
+	public LoginResult register(String authorization, String nickname, String phone,
+			Boolean termsAgreed, Boolean privacyAgreed, MultipartFile image) {
 		// 요청자 ID는 입력값 대신 서버가 서명한 등록 토큰에서 얻는다. Bearer 접두사는 선택이며 대소문자를 구분하지 않는다.
 		String signupToken = AuthorizationHeaders.extractToken(authorization);
 		if (signupToken == null) {
 			throw new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN);
 		}
+		// identity : long memberId, String registration
 		var identity = jwt.readSignupIdentity(signupToken)
 				.orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
 		// 제어문자·태그는 원문에서 거부한 뒤 허용된 가장자리 공백만 제거한다.
@@ -65,6 +71,11 @@ public class ProfileRegistrationService {
 			throw new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN);
 		}
 
+		// 등록 상태를 확인한 뒤 두 동의가 모두 true일 때만 사진 처리와 세션 발급으로 진행한다.
+		if (!Boolean.TRUE.equals(termsAgreed) || !Boolean.TRUE.equals(privacyAgreed)) {
+			throw new BaseException(AuthErrorCode.REQUIRED_AGREEMENT_MISSING);
+		}
+
 		// 사진은 선택이며, 프로필 갱신과 토큰 해시 저장을 함께 커밋한다.
 		boolean hasImage = image != null && (!image.isEmpty() || StringUtils.hasLength(image.getOriginalFilename()));
 		String key = hasImage ? storage.store(image, "profiles") : null;
@@ -72,7 +83,10 @@ public class ProfileRegistrationService {
 			// 재가입 전 기기에서 보관한 토큰은 이전 로그인 행을 가리키도록 한다.
 			tokens.endPreviousSession(user.getId());
 		}
+		// 두 동의에 같은 서버 시각을 사용하고 프로필과 함께 저장한다.
+		LocalDateTime agreedAt = LocalDateTime.now(clock);
 		user.completeProfile(cleanNickname, phone, key);
+		user.recordRequiredAgreements(agreedAt);
 		try {
 			users.flush();
 		} catch (DataIntegrityViolationException exception) {
