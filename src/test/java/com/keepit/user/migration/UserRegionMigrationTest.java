@@ -3,7 +3,6 @@ package com.keepit.user.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.keepit.TestcontainersConfiguration;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -12,9 +11,8 @@ import java.sql.Statement;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.mysql.MySQLContainer;
 
 class UserRegionMigrationTest {
 
@@ -24,10 +22,11 @@ class UserRegionMigrationTest {
 	@Test
 	@DisplayName("기존 회원에는 기본 지역을 채우고 회원 지역의 NOT NULL과 외래 키를 적용한다")
 	void migratesExistingUsersAndEnforcesRegionConstraints() throws SQLException {
-		// 공용 컨테이너에 전용 스키마를 만들고 검증이 끝나면 컨텍스트를 닫아 삭제한다.
-		try (var context = new AnnotationConfigApplicationContext(TestcontainersConfiguration.class)) {
-			JdbcConnectionDetails details = context.getBean(JdbcConnectionDetails.class);
-			var dataSource = new DriverManagerDataSource(details.getJdbcUrl(), details.getUsername(), details.getPassword());
+		// 전용 MySQL을 직접 시작해 빈 DB를 사용하고 검증이 끝나면 컨테이너를 닫는다.
+		try (var mysqlContainer = new MySQLContainer("mysql:8.4")) {
+			mysqlContainer.start();
+			var dataSource = new DriverManagerDataSource(mysqlContainer.getJdbcUrl(), mysqlContainer.getUsername(),
+					mysqlContainer.getPassword());
 
 			// V8까지만 적용한 스키마에 지역 정보가 없는 기존 회원을 준비한다.
 			Flyway.configure().dataSource(dataSource).target("8").load().migrate();
