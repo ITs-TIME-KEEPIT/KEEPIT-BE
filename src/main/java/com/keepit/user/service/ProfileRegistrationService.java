@@ -25,7 +25,8 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 public class ProfileRegistrationService {
 
-	private static final Pattern NICKNAME = Pattern.compile("[\\p{L}\\p{M}\\p{N} ._'’·-]+");
+	// 닉네임은 완성형 한글과 영문 대소문자, 숫자 0~9로 이루어진 2~10자만 허용한다.
+	private static final Pattern NICKNAME = Pattern.compile("[가-힣A-Za-z0-9]{2,10}");
 	private static final Pattern PHONE = Pattern.compile("[0-9]{1,20}");
 
 	private final JwtTokenProvider jwt;
@@ -46,15 +47,8 @@ public class ProfileRegistrationService {
 		// identity : long memberId, String registration
 		var identity = jwt.readSignupIdentity(signupToken)
 				.orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
-		// 제어문자·태그는 원문에서 거부한 뒤 허용된 가장자리 공백만 제거한다.
-		if (nickname == null || !NICKNAME.matcher(nickname).matches() || nickname.isBlank()) {
-			throw new BaseException(AuthErrorCode.INVALID_NICKNAME);
-		}
-		String cleanNickname = nickname.strip();
-		int nicknameLength = cleanNickname.codePointCount(0, cleanNickname.length());
-		if (nicknameLength < 2 || nicknameLength > 10) {
-			throw new BaseException(AuthErrorCode.INVALID_NICKNAME);
-		}
+		// 전화번호를 검사하기 전에 저장할 닉네임을 검증한다.
+		String cleanNickname = normalizeNickname(nickname);
 		if (phone == null || !PHONE.matcher(phone).matches()) {
 			throw new BaseException(AuthErrorCode.INVALID_PHONE);
 		}
@@ -99,6 +93,30 @@ public class ProfileRegistrationService {
 			throw exception;
 		}
 		return LoginResult.authenticated(user.getId(), tokens.issue(user));
+	}
+
+	private static String normalizeNickname(String nickname) {
+		// 닉네임이 누락되면 입력 오류로 처리한다.
+		if (nickname == null) {
+			throw new BaseException(AuthErrorCode.INVALID_NICKNAME);
+		}
+
+		// 양끝의 ASCII 공백만 건너뛰어 탭과 다른 공백 문자도 검증 대상에 남긴다.
+		int start = 0;
+		int end = nickname.length();
+		while (start < end && nickname.charAt(start) == ' ') {
+			start++;
+		}
+		while (start < end && nickname.charAt(end - 1) == ' ') {
+			end--;
+		}
+
+		// 공백을 뺀 닉네임 전체가 문자와 길이 조건을 만족해야 저장한다.
+		String cleanNickname = nickname.substring(start, end);
+		if (!NICKNAME.matcher(cleanNickname).matches()) {
+			throw new BaseException(AuthErrorCode.INVALID_NICKNAME);
+		}
+		return cleanNickname;
 	}
 
 }

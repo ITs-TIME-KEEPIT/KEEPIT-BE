@@ -657,17 +657,18 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
-	void enforcesTwoToTenUnicodeCodePointsAndPreservesLeadingPhoneZeroes() throws Exception {
+	void enforcesNicknameLengthAndPreservesLeadingPhoneZeroes() throws Exception {
 		String token = members.login("24135").signupToken();
-		String name = "𠮷김·’N-e\u0301_'";
-		assertThat(name.codePointCount(0, name.length())).isEqualTo(10);
-		// 필수 동의를 포함해 닉네임 길이 경계와 전화번호 원문 보존을 확인한다.
+		String name = "가나다라마Ab123";
+		assertThat(name).hasSize(10);
+		// 양끝 공백을 뺀 닉네임이 1자이거나 11자이면 거절한다.
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
-				.param("nickname", " 𠮷 ").param("phone", "00123456"))
+				.param("nickname", " 가 ").param("phone", "00123456"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", name + "김").param("phone", "00123456"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
+		// 한글·영문·숫자를 섞은 10자 닉네임은 양끝 공백만 빼고 저장하며 전화번호의 앞자리 0을 보존한다.
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", " " + name + " ").param("phone", "00123456")).andExpect(status().isOk());
 		var saved = users.findByKakaoId("24135").orElseThrow();
@@ -692,8 +693,9 @@ class KakaoFlowIntegrationTest {
 		var gate = new CountDownLatch(1);
 		var pool = Executors.newFixedThreadPool(2);
 		try {
-			var one = pool.submit(() -> { gate.await(); return register(first, " Café ").andReturn().getResponse(); });
-			var two = pool.submit(() -> { gate.await(); return register(second, "cafe").andReturn().getResponse(); });
+			// 양끝 공백을 제거하면 같은 닉네임이 되는 두 요청을 동시에 보낸다.
+			var one = pool.submit(() -> { gate.await(); return register(first, " Cafe ").andReturn().getResponse(); });
+			var two = pool.submit(() -> { gate.await(); return register(second, "Cafe").andReturn().getResponse(); });
 			gate.countDown();
 			var a = one.get(30, TimeUnit.SECONDS);
 			var b = two.get(30, TimeUnit.SECONDS);
@@ -725,8 +727,10 @@ class KakaoFlowIntegrationTest {
 	@Test
 	void rejectsMarkupControlsAndNonAsciiPhoneCharacters() throws Exception {
 		String token = "Bearer " + members.login("24136").signupToken();
-		// 동의를 갖춘 폼에서 닉네임과 전화번호의 금지 문자를 각각 확인한다.
-		for (String nickname : List.of("<b>이름</b>", "이름\n끝", "이름\u202E끝", "   ")) {
+		// 허용 범위 밖의 문자나 공백이 남거나 닉네임이 너무 짧으면 거절한다.
+		for (String nickname : List.of("<b>이름</b>", "이름\n끝", "이름\u202E끝", "   ",
+				"가 나", "가_나", "옷장정리중!", "Café", "e\u0301e", "ㄱ나", "Ａ１", "가",
+				"\t가나", "가나\n", "\u00A0가나")) {
 			mvc.perform(agreedProfileRequest().header("Authorization", token)
 					.param("nickname", nickname).param("phone", "01012345678"))
 					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
