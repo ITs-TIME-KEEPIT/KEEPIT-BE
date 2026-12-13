@@ -1,5 +1,7 @@
 package com.keepit.rental.controller;
 
+import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
+
 import com.keepit.global.response.SuccessResponse;
 import com.keepit.rental.dto.CheckpointPhotoUploadRequest;
 import com.keepit.rental.dto.MyRentalResponse;
@@ -21,7 +23,10 @@ import com.keepit.rental.service.RentalCheckpointService;
 import com.keepit.rental.service.RentalService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -128,8 +133,103 @@ public class RentalController {
 		return SuccessResponse.ok();
 	}
 
+	// 번호 공개 기간과 숨김 시점을 거래 상세 사용 규칙으로 안내한다.
 	@Operation(summary = "거래 상세 조회 (TRD-501)",
-			description = "현재 상태와 다음에 할 일, 단계별 시각을 준다. 거래 당사자만 볼 수 있다.")
+			description = "현재 상태와 다음에 할 일, 단계별 시각을 준다. 거래 당사자만 볼 수 있다. "
+					+ "상대 번호는 수락부터 반납까지, 완료 후에는 `phoneHiddenAt`보다 이른 시각에 공개한다. "
+					+ "상대가 탈퇴했거나 번호가 없으면 `null`이다.")
+	// 같은 완료 거래를 숨김 기한 직전과 정각에 조회한 전체 응답을 예시로 제공한다.
+	@ApiResponse(responseCode = "200", description = "거래 상세 조회 성공", useReturnTypeSchema = true,
+			content = @Content(mediaType = APPLICATION_JSON_VALUE,
+					schema = @Schema(ref = "#/components/schemas/SuccessResponseRentalDetailResponse"),
+					examples = {
+							@ExampleObject(name = "CONTACT_VISIBLE", summary = "완료 후 번호 공개 기간", value = """
+									{
+									  "success": true,
+									  "timestamp": "2026-11-30 17:59:59",
+									  "code": "SUCCESS_200",
+									  "httpStatus": 200,
+									  "message": "호출에 성공했습니다.",
+									  "data": {
+									    "rentalId": 1,
+									    "status": "COMPLETED",
+									    "nextAction": "NONE",
+									    "nextActionBy": null,
+									    "viewerRole": "BORROWER",
+									    "clothingId": 10,
+									    "clothingTitle": "하객룩 원피스",
+									    "ownerId": 1,
+									    "ownerNickname": "주인",
+									    "borrowerId": 2,
+									    "borrowerNickname": "대여자",
+									    "counterpartPhone": "01012345678",
+									    "counterpartProfileImageUrl": "/local-images/profiles/1.jpg",
+									    "startDate": "2026-11-20",
+									    "endDate": "2026-11-22",
+									    "tradeMethod": "DIRECT",
+									    "rentalFee": 15000,
+									    "deliveryFee": null,
+									    "laundryBy": "BORROWER",
+									    "laundryMethod": "DRY_CLEAN",
+									    "rejectReason": null,
+									    "rejectReasonDetail": null,
+									    "cancelReason": null,
+									    "canceledBy": null,
+									    "requestedAt": "2026-11-18T10:00:00",
+									    "expiresAt": "2026-11-20T10:00:00",
+									    "acceptedAt": "2026-11-18T12:00:00",
+									    "handedOverAt": "2026-11-20T10:00:00",
+									    "receivedAt": "2026-11-20T11:00:00",
+									    "returnedAt": "2026-11-22T18:00:00",
+									    "completedAt": "2026-11-23T18:00:00",
+									    "phoneHiddenAt": "2026-11-30T18:00:00"
+									  }
+									}
+									"""),
+							@ExampleObject(name = "CONTACT_HIDDEN", summary = "번호 숨김 기한에 도달한 완료 거래", value = """
+									{
+									  "success": true,
+									  "timestamp": "2026-11-30 18:00:00",
+									  "code": "SUCCESS_200",
+									  "httpStatus": 200,
+									  "message": "호출에 성공했습니다.",
+									  "data": {
+									    "rentalId": 1,
+									    "status": "COMPLETED",
+									    "nextAction": "NONE",
+									    "nextActionBy": null,
+									    "viewerRole": "BORROWER",
+									    "clothingId": 10,
+									    "clothingTitle": "하객룩 원피스",
+									    "ownerId": 1,
+									    "ownerNickname": "주인",
+									    "borrowerId": 2,
+									    "borrowerNickname": "대여자",
+									    "counterpartPhone": null,
+									    "counterpartProfileImageUrl": "/local-images/profiles/1.jpg",
+									    "startDate": "2026-11-20",
+									    "endDate": "2026-11-22",
+									    "tradeMethod": "DIRECT",
+									    "rentalFee": 15000,
+									    "deliveryFee": null,
+									    "laundryBy": "BORROWER",
+									    "laundryMethod": "DRY_CLEAN",
+									    "rejectReason": null,
+									    "rejectReasonDetail": null,
+									    "cancelReason": null,
+									    "canceledBy": null,
+									    "requestedAt": "2026-11-18T10:00:00",
+									    "expiresAt": "2026-11-20T10:00:00",
+									    "acceptedAt": "2026-11-18T12:00:00",
+									    "handedOverAt": "2026-11-20T10:00:00",
+									    "receivedAt": "2026-11-20T11:00:00",
+									    "returnedAt": "2026-11-22T18:00:00",
+									    "completedAt": "2026-11-23T18:00:00",
+									    "phoneHiddenAt": "2026-11-30T18:00:00"
+									  }
+									}
+									""")
+					}))
 	@GetMapping("/rentals/{rentalId}")
 	public SuccessResponse<RentalDetailResponse> getDetail(
 			@AuthenticationPrincipal Long userId,

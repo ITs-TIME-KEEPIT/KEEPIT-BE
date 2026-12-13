@@ -236,7 +236,7 @@ public interface ProfileApiDocs {
 	@Operation(summary = "회원 프로필 조회", description = """
 			KEEPIT 액세스 토큰으로 지정한 회원의 공개 프로필과 활동 요약을 조회한다.
 			활동 요약에는 조회 대상 회원의 옷 개수(`clothesCount`), 진행 중 거래 건수(`inProgressRentalCount`), 완료 거래 건수(`completedRentalCount`)가 포함된다.
-			본인의 ID로 요청해도 같은 응답 형식을 사용한다. 전화번호는 내 프로필 조회에서 본인에게 제공하며, 다른 회원의 전화번호는 이 응답에 담지 않는다. 거래 상대의 번호는 거래 상세(`GET /api/v1/rentals/{rentalId}`)에서 제공할 예정이다.
+			본인의 ID로 요청해도 같은 응답 형식을 사용한다. 전화번호는 내 프로필 조회에서 본인에게 제공하며, 다른 회원의 전화번호는 이 응답에 담지 않는다. 거래 상대의 번호는 거래 상세(`GET /api/v1/rentals/{rentalId}`)에서 제공한다.
 
 			조회 대상이 없거나 탈퇴·정지 상태이거나 프로필을 완성하지 않았으면 `404 USER_404_1`을 반환한다.
 			회원의 상태가 드러나지 않도록 네 경우 모두 같은 코드와 메시지를 반환한다.

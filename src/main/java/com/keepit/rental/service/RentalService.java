@@ -2,6 +2,7 @@ package com.keepit.rental.service;
 
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingStatus;
+import com.keepit.image.service.ImageFileStorage;
 import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
@@ -23,6 +24,7 @@ import com.keepit.rental.repository.RentalRepository;
 import com.keepit.rental.repository.RentalStatusLogRepository;
 import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,6 +35,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 /**
  * 대여 신청부터 수락·거절·취소, 전달·수령·반납·완료까지 (RENT-410~450, TRD-510~540).
@@ -54,6 +57,7 @@ public class RentalService {
 	private final RentalPhotoRepository rentalPhotoRepository;
 	private final RentalSchedulePolicy schedulePolicy;
 	private final Clock clock;
+	private final ImageFileStorage imageFileStorage;
 
 	/** 대여 가능 일정. from·to를 안 주면 오늘부터 60일. 오늘 이전은 보여주지 않는다. */
 	public RentalAvailabilityResponse getAvailability(Long clothingId, LocalDate from, LocalDate to) {
@@ -224,14 +228,36 @@ public class RentalService {
 
 	/** 거래 상세 (TRD-501). 거래 당사자(주인·대여자)만 볼 수 있다. */
 	public RentalDetailResponse getDetail(Long userId, Long rentalId) {
+		// 상대 정보를 읽기 전에 거래를 찾고 조회자의 역할과 권한을 확인한다.
 		Rental rental = getRental(rentalId);
+		ActorType viewerRole;
 		if (rental.isOwnedBy(userId)) {
-			return RentalDetailResponse.of(rental, ActorType.OWNER);
+			viewerRole = ActorType.OWNER;
+		} else if (rental.isBorrowedBy(userId)) {
+			viewerRole = ActorType.BORROWER;
+		} else {
+			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 		}
-		if (rental.isBorrowedBy(userId)) {
-			return RentalDetailResponse.of(rental, ActorType.BORROWER);
-		}
-		throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
+
+		// 조회자의 역할에 맞춰 응답에 담을 상대 회원을 고른다.
+		User counterpart = viewerRole == ActorType.OWNER ? rental.getBorrower() : rental.getOwner();
+
+		// 공개 시점과 탈퇴 여부를 확인하고 내용이 있는 번호를 원문으로 제공한다.
+		String phone = counterpart.getPhone();
+		boolean canShowPhone = rental.isContactVisible(LocalDateTime.now(clock))
+				&& counterpart.getStatus() != UserStatus.DELETED
+				&& StringUtils.hasText(phone);
+		String counterpartPhone = canShowPhone ? phone : null;
+
+		// 상대 카드에 쓰는 사진 URL은 번호 공개 여부와 별개로 채운다.
+		String counterpartProfileImageUrl = profileImageUrl(counterpart);
+		return RentalDetailResponse.of(rental, viewerRole, counterpartPhone, counterpartProfileImageUrl);
+	}
+
+	private String profileImageUrl(User user) {
+		// 저장된 사진 키에 내용이 있을 때만 URL을 만든다.
+		String key = user.getProfileImageKey();
+		return StringUtils.hasText(key) ? imageFileStorage.getUrl(key) : null;
 	}
 
 	/**
