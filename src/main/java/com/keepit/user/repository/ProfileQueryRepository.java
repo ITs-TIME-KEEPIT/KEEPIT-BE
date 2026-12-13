@@ -33,7 +33,7 @@ public class ProfileQueryRepository {
 				.getSingleResult();
 	}
 
-	public RentalActivityRow countRentalActivity(Long userId, Set<RentalStatus> inProgress, RentalStatus completed) {
+	public RentalActivitySummary countRentalActivity(Long userId, Set<RentalStatus> inProgress, RentalStatus completed) {
 		// 빌린 거래와 빌려준 거래를 함께 조회해 두 상태 그룹의 개수를 한 번에 센다.
 		Tuple counts = em.createQuery("""
 				select count(case when r.status in :inProgress then 1 end),
@@ -45,7 +45,7 @@ public class ProfileQueryRepository {
 				.setParameter("inProgress", inProgress)
 				.setParameter("completed", completed)
 				.getSingleResult();
-		return new RentalActivityRow(counts.get(0, Long.class), counts.get(1, Long.class));
+		return new RentalActivitySummary(counts.get(0, Long.class), counts.get(1, Long.class));
 	}
 
 }

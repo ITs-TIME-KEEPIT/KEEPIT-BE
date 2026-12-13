@@ -13,6 +13,7 @@ import com.keepit.auth.service.LoginTokenService;
 import com.keepit.global.exception.BaseException;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.user.repository.ProfileQueryRepository;
 import com.keepit.user.repository.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
@@ -22,12 +23,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class ProfileRegistrationServiceTest {
+class ProfileServiceRegistrationTest {
 
 	private final UserRepository users = mock(UserRepository.class);
-	private final ProfileRegistrationService registration = new ProfileRegistrationService(
+	private final ProfileService registration = new ProfileService(
 			mock(JwtTokenProvider.class), users, mock(LoginTokenService.class), mock(ImageFileStorage.class),
-			Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+			Clock.fixed(Instant.EPOCH, ZoneOffset.UTC), mock(ProfileQueryRepository.class));
 
 	@ParameterizedTest
 	@NullAndEmptySource

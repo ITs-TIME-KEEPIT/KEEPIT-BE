@@ -2,15 +2,19 @@ package com.keepit.user.controller;
 
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.global.response.SuccessResponse;
-import com.keepit.user.controller.docs.UserProfileApiDocs;
+import com.keepit.user.controller.docs.ProfileApiDocs;
+import com.keepit.user.dto.MyProfileResponse;
 import com.keepit.user.dto.NicknameAvailabilityResponse;
-import com.keepit.user.service.ProfileRegistrationService;
+import com.keepit.user.dto.UserProfileResponse;
+import com.keepit.user.service.ProfileService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,23 +22,24 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+/** 회원 프로필 등록과 본인·다른 회원의 프로필 조회를 처리한다. */
 @RestController
-@RequestMapping("/api/v1/users")
+@RequestMapping("/api/v1")
 @RequiredArgsConstructor
-public class ProfileRegistrationController implements UserProfileApiDocs {
+public class ProfileController implements ProfileApiDocs {
 
-	private final ProfileRegistrationService registration;
+	private final ProfileService profileService;
 
-	@GetMapping("/nickname/availability")
+	@GetMapping("/users/nickname/availability")
 	@Override
 	public ResponseEntity<SuccessResponse<NicknameAvailabilityResponse>> checkNicknameAvailability(
 			@RequestParam("nickname") String nickname) {
 		// 다른 회원이 바로 등록할 수 있으므로 조회 결과를 캐시하지 않는다.
-		var result = registration.checkNicknameAvailability(nickname);
+		var result = profileService.checkNicknameAvailability(nickname);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok(result));
 	}
 
-	@PostMapping(value = "/profile", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@PostMapping(value = "/users/profile", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	@Override
 	public ResponseEntity<SuccessResponse<LoginResult>> register(
 			@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
@@ -43,8 +48,23 @@ public class ProfileRegistrationController implements UserProfileApiDocs {
 			@RequestParam Boolean termsAgreed, @RequestParam Boolean privacyAgreed,
 			@RequestParam(required = false) MultipartFile profileImage) {
 		// 저장이 커밋된 후에만 일반 로그인 토큰을 캐시할 수 없는 응답으로 반환한다.
-		var result = registration.register(authorization, nickname, phone, termsAgreed, privacyAgreed, profileImage);
+		var result = profileService.register(authorization, nickname, phone, termsAgreed, privacyAgreed, profileImage);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok(result));
+	}
+
+	// 리터럴 me 경로를 두어 로그인 회원의 프로필을 바로 조회한다.
+	@GetMapping("/me")
+	@Override
+	public SuccessResponse<MyProfileResponse> getMyProfile(@AuthenticationPrincipal Long userId) {
+		// 보안 필터에서 확인한 회원 ID로 본인의 프로필을 조회한다.
+		return SuccessResponse.ok(profileService.getMyProfile(userId));
+	}
+
+	@GetMapping("/users/{userId}")
+	@Override
+	public SuccessResponse<UserProfileResponse> getUserProfile(@PathVariable("userId") Long userId) {
+		// 경로의 회원 ID로 공개 프로필을 조회한다.
+		return SuccessResponse.ok(profileService.getUserProfile(userId));
 	}
 
 }

@@ -5,8 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.global.config.SwaggerConfig;
-import com.keepit.user.controller.ProfileQueryController;
-import com.keepit.user.service.ProfileQueryService;
+import com.keepit.user.controller.ProfileController;
+import com.keepit.user.service.ProfileService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springdoc.core.configuration.SpringDocConfiguration;
@@ -21,17 +21,17 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest(ProfileQueryController.class)
+@WebMvcTest(ProfileController.class)
 @AutoConfigureMockMvc(addFilters = false)
 @Import({SwaggerConfig.class, SpringDocConfiguration.class, SpringDocConfigProperties.class,
 		SpringDocWebMvcConfiguration.class})
-class ProfileQueryApiDocsTest {
+class ProfileApiDocsTest {
 
 	private static final String JSON_CONTENT = "/content/application~1json";
 
 	@Autowired MockMvc mvc;
 	@Autowired JsonMapper json;
-	@MockitoBean ProfileQueryService service;
+	@MockitoBean ProfileService profileService;
 
 	@Test
 	@DisplayName("내 프로필 문서는 전화번호·집계 기준과 인증 오류 예시를 제공한다")
@@ -60,19 +60,20 @@ class ProfileQueryApiDocsTest {
 	}
 
 	@Test
-	@DisplayName("회원 프로필 문서는 공개 필드만 보여 주고 입력·인증·조회 오류 예시를 제공한다")
+	@DisplayName("회원 프로필 문서는 활동 요약과 오류 예시를 제공하고 전화번호를 제외한다")
 	void documentsPublicProfileResponseAndErrors() throws Exception {
-		// 성공 예시와 연결된 응답 스키마에 동일한 공개 필드만 있는지 확인한다.
+		// 성공 예시와 연결된 스키마 모두 세 집계 필드를 포함하고 전화번호는 노출하지 않는다.
 		JsonNode document = readApiDocs();
 		JsonNode responses = document.path("paths").path("/api/v1/users/{userId}").at("/get/responses");
 		JsonNode success = responses.path("200").at(JSON_CONTENT);
 		JsonNode example = success.at("/examples/USER_PROFILE/value");
 		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");
 		assertThat(example.at("/data/profileImageUrl").isNull()).isTrue();
-		assertThat(example.path("data").propertyNames())
-				.containsExactlyInAnyOrder("userId", "nickname", "profileImageUrl", "region");
+		String[] publicFields = {"userId", "nickname", "profileImageUrl", "region", "clothesCount",
+				"inProgressRentalCount", "completedRentalCount"};
+		assertThat(example.path("data").propertyNames()).containsExactlyInAnyOrder(publicFields);
 		assertThat(profileProperties(document, success, "UserProfileResponse").propertyNames())
-				.containsExactlyInAnyOrder("userId", "nickname", "profileImageUrl", "region");
+				.containsExactlyInAnyOrder(publicFields);
 
 		// 오류 상태마다 대응하는 코드가 공통 오류 응답의 예시로 공개되어야 한다.
 		assertErrorExamples(responses, 400, "GLOBAL_400_3");

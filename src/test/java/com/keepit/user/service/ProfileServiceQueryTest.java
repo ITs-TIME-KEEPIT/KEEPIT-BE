@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import com.keepit.TestcontainersConfiguration;
+import com.keepit.auth.service.LoginTokenService;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
@@ -11,9 +12,11 @@ import com.keepit.clothing.entity.ClothingSize;
 import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
+import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.exception.BaseException;
 import com.keepit.global.s3.LocalFileUploader;
+import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.image.service.ImageFileStorage;
 import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.Rental;
@@ -43,20 +46,25 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @DataJpaTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfiguration.class, JpaConfig.class, ProfileQueryService.class, ProfileQueryRepository.class,
-		ImageFileStorage.class, LocalFileUploader.class})
+@Import({TestcontainersConfiguration.class, JpaConfig.class, ClockConfig.class, ProfileService.class,
+		ProfileQueryRepository.class, ImageFileStorage.class, LocalFileUploader.class})
 @ActiveProfiles("test")
-class ProfileQueryServiceTest {
+class ProfileServiceQueryTest {
 
 	private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 10, 12, 0);
 	private static final String PHONE = "010-1234-5678";
 
 	@Autowired private TestEntityManager em;
 	@Autowired private JdbcTemplate jdbc;
-	@Autowired private ProfileQueryService service;
+	@Autowired private ProfileService service;
+
+	// 조회는 실제 DB로 검증하고, 등록에만 쓰는 인증 의존성은 대체한다.
+	@MockitoBean private JwtTokenProvider jwtTokenProvider;
+	@MockitoBean private LoginTokenService loginTokenService;
 
 	@Test
 	@DisplayName("내가 올린 대여 가능·대여 중지 옷만 세고 삭제한 옷과 다른 회원의 옷은 제외한다")
@@ -138,8 +146,8 @@ class ProfileQueryServiceTest {
 	}
 
 	@Test
-	@DisplayName("공개 프로필은 회원과 지역을 한 번에 조회해 네 필드를 반환한다")
-	void returnsThePublicProfileWithOneQuery() {
+	@DisplayName("공개 프로필은 세 쿼리로 회원과 활동 요약을 조회하고 활동이 없으면 0을 반환한다")
+	void returnsThePublicProfileWithoutActivityInThreeQueries() {
 		// 영속성 컨텍스트를 비운 뒤 공개 프로필 조회에서 실행된 SQL만 센다.
 		User member = em.persist(User.builder().kakaoId("public-profile").nickname("공개회원")
 				.phone(PHONE).profileImageKey("profiles/public.jpg").build());
@@ -149,9 +157,40 @@ class ProfileQueryServiceTest {
 
 		UserProfileResponse profile = service.getUserProfile(member.getId());
 
-		assertThat(statistics.getPrepareStatementCount() - before).isEqualTo(1);
+		assertThat(statistics.getPrepareStatementCount() - before).isEqualTo(3);
 		assertThat(profile).isEqualTo(new UserProfileResponse(member.getId(), "공개회원", "/local-images/profiles/public.jpg",
-				new RegionResponse(14, "서울", "마포구")));
+				new RegionResponse(14, "서울", "마포구"), 0, 0, 0));
+	}
+
+	@Test
+	@DisplayName("공개 프로필은 요청자가 아닌 조회 대상 회원의 옷과 빌린·빌려준 거래를 집계한다")
+	void countsActivityForThePublicProfileTarget() {
+		// 요청자의 활동도 준비해 조회 대상의 집계와 구분한다.
+		User requester = persistUser("public-profile-viewer", "조회요청자");
+		User target = persistUser("public-profile-target", "공개대상회원");
+		User other = persistUser("public-profile-other", "거래상대회원");
+		Clothing requesterClothes = persistClothing(requester, "요청자가 빌려준 옷");
+		persistClothing(requester, "요청자의 다른 옷");
+		persistRental(requesterClothes, other, RentalStatus.HANDED_OVER);
+
+		// 삭제한 옷은 옷 개수에서 제외하고 양쪽 역할의 진행 중·완료 거래는 각각 센다.
+		Clothing lent = persistClothing(target, "대상이 빌려준 옷");
+		Clothing deleted = persistClothing(target, "대상이 거래 후 삭제한 옷");
+		Clothing borrowed = persistClothing(other, "대상이 빌린 옷");
+		persistRental(lent, other, RentalStatus.ACCEPTED);
+		persistRental(borrowed, target, RentalStatus.RECEIVED);
+		persistRental(borrowed, target, RentalStatus.RETURNED);
+		persistRental(deleted, other, RentalStatus.COMPLETED);
+		persistRental(borrowed, target, RentalStatus.COMPLETED);
+		persistRental(lent, other, RentalStatus.REQUESTED);
+		deleted.delete(NOW);
+		flushAndClear();
+
+		UserProfileResponse profile = service.getUserProfile(target.getId());
+		assertThat(profile.userId()).isEqualTo(target.getId());
+		assertThat(profile.clothesCount()).isEqualTo(1);
+		assertThat(profile.inProgressRentalCount()).isEqualTo(3);
+		assertThat(profile.completedRentalCount()).isEqualTo(2);
 	}
 
 	@Test
