@@ -7,6 +7,7 @@ import com.keepit.global.exception.BaseException;
 import com.keepit.global.security.AuthorizationHeaders;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.user.dto.NicknameAvailabilityResponse;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.repository.UserRepository;
@@ -35,6 +36,15 @@ public class ProfileRegistrationService {
 	private final ImageFileStorage storage;
 	// 애플리케이션이 사용하는 서버 시계로 동의 시각을 기록한다.
 	private final Clock clock;
+
+	@Transactional(readOnly = true)
+	public NicknameAvailabilityResponse checkNicknameAvailability(String nickname) {
+		// 등록과 같은 규칙으로 닉네임을 정규화하고 잘못된 입력은 조회 전에 거절한다.
+		String cleanNickname = normalizeNickname(nickname);
+
+		// 탈퇴·정지 회원의 닉네임도 계속 점유되므로 모든 회원을 대상으로 조회한다.
+		return new NicknameAvailabilityResponse(users.nicknameExists(cleanNickname) == 0);
+	}
 
 	@Transactional
 	public LoginResult register(String authorization, String nickname, String phone,

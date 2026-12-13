@@ -290,6 +290,7 @@ class KakaoFlowIntegrationTest {
 	}
 
 	private static final String PROFILE = "/api/v1/users/profile";
+	private static final String NICKNAME_AVAILABILITY = "/api/v1/users/nickname/availability";
 
 	private static MockMultipartHttpServletRequestBuilder agreedProfileRequest() {
 		// 동의와 무관한 등록 시나리오는 요청마다 두 필수값을 갖춘 새 폼을 만든다.
@@ -687,9 +688,67 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
+	void nicknameAvailabilityIsPublicAndCaseSensitive() throws Exception {
+		// 앞뒤 공백이 남아 있는 기존 닉네임도 등록 때와 같은 기준으로 비교한다.
+		users.saveAndFlush(User.builder().kakaoId("24291").nickname("  Maple  ").build());
+		availability(" Maple ").andExpect(status().isOk())
+				.andExpect(header().string(HttpHeaders.CACHE_CONTROL, org.hamcrest.Matchers.containsString("no-store")))
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data.size()").value(1))
+				.andExpect(jsonPath("$.data.available").isBoolean())
+				.andExpect(jsonPath("$.data.available").value(false));
+		for (String nickname : List.of("maple", "가A")) {
+			availability(nickname).andExpect(status().isOk())
+					.andExpect(jsonPath("$.data.size()").value(1))
+					.andExpect(jsonPath("$.data.available").isBoolean())
+					.andExpect(jsonPath("$.data.available").value(true));
+		}
+
+		// 공개 GET은 인증 헤더를 무시하고 같은 경로의 POST는 인증을 요구한다.
+		mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", "maple")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer garbage"))
+				.andExpect(status().isOk());
+		mvc.perform(post(NICKNAME_AVAILABILITY).param("nickname", "maple"))
+				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void nicknameAvailabilityDistinguishesMissingAndInvalidInput() throws Exception {
+		mvc.perform(get(NICKNAME_AVAILABILITY)).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		for (String nickname : List.of("", "   ", "가_나", "\t가나", "12345678901")) {
+			availability(nickname).andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("AUTH_400_2"));
+		}
+	}
+
+	@Test
+	void deletedAndSuspendedMembersKeepNicknamesUnavailable() throws Exception {
+		User deleted = users.saveAndFlush(User.builder().kakaoId("24292").nickname("탈퇴71").build());
+		User suspended = users.saveAndFlush(User.builder().kakaoId("24293").nickname("정지71").build());
+		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", deleted.getId());
+		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", suspended.getId());
+
+		for (String nickname : List.of("탈퇴71", "정지71")) {
+			availability(nickname).andExpect(status().isOk())
+					.andExpect(jsonPath("$.data.available").value(false));
+		}
+	}
+
+	private ResultActions availability(String nickname) throws Exception {
+		return mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", nickname));
+	}
+
+	@Test
 	void twoMembersCompetingForTheSameNicknameCanRetryAfterConflict() throws Exception {
 		String first = members.login("24140").signupToken();
 		String second = members.login("24141").signupToken();
+		// 두 회원 모두 사용 가능하다는 응답을 받아도 닉네임은 등록 전까지 예약되지 않는다.
+		for (String signupToken : List.of(first, second)) {
+			mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", "Cafe")
+							.header(HttpHeaders.AUTHORIZATION, "Bearer " + signupToken))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(true));
+		}
 		var gate = new CountDownLatch(1);
 		var pool = Executors.newFixedThreadPool(2);
 		try {

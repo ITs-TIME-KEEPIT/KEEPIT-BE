@@ -26,6 +26,8 @@ public class SecurityConfig {
 			PATHS.matcher(HttpMethod.POST, "/api/v1/auth/kakao/login"),
 			PATHS.matcher(HttpMethod.POST, "/api/v1/auth/kakao/refresh"),
 			PATHS.matcher(HttpMethod.POST, "/api/v1/users/profile"),
+			// 가입 전에도 닉네임을 확인할 수 있도록 GET 조회를 공개한다.
+			PATHS.matcher(HttpMethod.GET, "/api/v1/users/nickname/availability"),
 			PATHS.matcher("/swagger-ui.html"), PATHS.matcher("/swagger-ui/**"),
 			PATHS.matcher("/v3/api-docs/**"), PATHS.matcher("/actuator/health"));
 

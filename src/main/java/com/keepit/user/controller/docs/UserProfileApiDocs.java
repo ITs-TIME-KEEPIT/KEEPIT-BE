@@ -16,6 +16,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.global.response.SuccessResponse;
 import com.keepit.global.swagger.ApiErrorCodes;
+import com.keepit.user.dto.NicknameAvailabilityResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -31,6 +32,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Tag(name = "Users", description = "회원 프로필")
 public interface UserProfileApiDocs {
+
+	ResponseEntity<SuccessResponse<NicknameAvailabilityResponse>> checkNicknameAvailability(
+			@Parameter(description = "사용 가능 여부를 확인할 닉네임") String nickname);
 
 	// multipart 요청에서 클라이언트가 보내야 하는 필드와 선택 사진을 문서화한다.
 	@Schema(name = "ProfileRegistrationForm", requiredProperties = {"nickname", "phone", "termsAgreed", "privacyAgreed"})
