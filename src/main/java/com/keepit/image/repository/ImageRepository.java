@@ -1,9 +1,13 @@
 package com.keepit.image.repository;
 
 import com.keepit.image.entity.Image;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,5 +30,30 @@ public interface ImageRepository extends JpaRepository<Image, Long> {
 			""")
 	int link(@Param("ids") Collection<Long> ids, @Param("uploaderId") Long uploaderId,
 			@Param("now") LocalDateTime now);
+
+	/**
+	 * 정리 대상(서버 수신 시각이 cutoff보다 이른 미연결 이미지)을 id 순으로 잠가서 조회한다(#72).
+	 * 행 잠금으로 같은 이미지에 대한 연결(link)과 순서를 정한다. 호출하는 트랜잭션 안에서 실행해야 한다.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("""
+			select i from Image i
+			where i.linkedAt is null
+			  and i.serverReceivedAt < :cutoff
+			order by i.id
+			""")
+	List<Image> findUnlinkedReceivedBefore(@Param("cutoff") LocalDateTime cutoff, Pageable pageable);
+
+	/**
+	 * 주어진 id 중 아직 미연결인 이미지 행만 지우고, 지운 행 수를 돌려준다(#72).
+	 * 잠근 뒤에 부르지만, 연결된 행을 지우지 않도록 조건을 한 번 더 건다.
+	 */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("""
+			delete from Image i
+			where i.id in :ids
+			  and i.linkedAt is null
+			""")
+	int deleteUnlinkedByIds(@Param("ids") Collection<Long> ids);
 
 }
