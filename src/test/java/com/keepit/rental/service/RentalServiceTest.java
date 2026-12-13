@@ -16,6 +16,7 @@ import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.global.config.ClockConfig;
+import com.keepit.image.service.ImageFileStorage;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
@@ -35,6 +36,7 @@ import com.keepit.rental.repository.RentalRepository;
 import com.keepit.rental.repository.RentalStatusLogRepository;
 import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -44,6 +46,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -68,6 +75,8 @@ class RentalServiceTest {
 	private RentalSupportRepository supportRepository;
 	@Mock
 	private RentalPhotoRepository rentalPhotoRepository;
+	@Mock
+	private ImageFileStorage imageFileStorage;
 
 	private RentalService rentalService;
 	private User owner;
@@ -77,8 +86,7 @@ class RentalServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		rentalService = new RentalService(rentalRepository, statusLogRepository, supportRepository,
-				rentalPhotoRepository, new RentalSchedulePolicy(), CLOCK);
+		rentalService = newRentalService(CLOCK);
 		owner = user(1L);
 		borrower = user(2L);
 		otherBorrower = user(3L);
@@ -99,6 +107,12 @@ class RentalServiceTest {
 		// 기본은 모든 단계 사진이 다 올라와 있는 상태. 사진이 없는 경우는 해당 테스트에서 바꾼다
 		when(rentalPhotoRepository.findPartsOfStage(any(), any()))
 				.thenReturn(List.of(PhotoPart.FRONT, PhotoPart.BACK, PhotoPart.LABEL));
+	}
+
+	private RentalService newRentalService(Clock clock) {
+		// 조회 시각을 바꿔도 같은 저장소 픽스처를 사용한다.
+		return new RentalService(rentalRepository, statusLogRepository, supportRepository,
+				rentalPhotoRepository, new RentalSchedulePolicy(), clock, imageFileStorage);
 	}
 
 	private static User user(Long id) {
@@ -487,6 +501,52 @@ class RentalServiceTest {
 	@Nested
 	class 거래_상세 {
 
+		private static final String OWNER_PHONE = "01098765432";
+		private static final String OWNER_PHOTO_KEY = "profiles/owner.jpg";
+		private static final String OWNER_PHOTO_URL = "/local-images/profiles/owner.jpg";
+		private static final String BORROWER_PHONE = "010-1234-5678";
+		private static final String BORROWER_PHOTO_KEY = "profiles/borrower.jpg";
+		private static final String BORROWER_PHOTO_URL = "/local-images/profiles/borrower.jpg";
+		private static final LocalDateTime COMPLETED_AT = NOW.plusDays(11).plusHours(3);
+
+		@BeforeEach
+		void setUpProfiles() {
+			// 두 회원의 번호와 사진 키를 다르게 채워 조회 방향을 구별한다.
+			owner.completeProfile(owner.getNickname(), OWNER_PHONE, OWNER_PHOTO_KEY);
+			borrower.completeProfile(borrower.getNickname(), BORROWER_PHONE, BORROWER_PHOTO_KEY);
+
+			// 사진 키마다 저장소에서 반환할 URL을 준비한다.
+			when(imageFileStorage.getUrl(OWNER_PHOTO_KEY)).thenReturn(OWNER_PHOTO_URL);
+			when(imageFileStorage.getUrl(BORROWER_PHOTO_KEY)).thenReturn(BORROWER_PHOTO_URL);
+		}
+
+		private Rental givenAcceptedRental() {
+			// 수락한 거래를 상세 조회에서 찾을 수 있게 한다.
+			Rental rental = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(rental));
+			return rental;
+		}
+
+		private void givenRentalWithStatus(RentalStatus status) {
+			// 신청 픽스처의 상태를 지정해 만료를 포함한 상세 조회 케이스를 준비한다.
+			Rental rental = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			ReflectionTestUtils.setField(rental, "status", status);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(rental));
+		}
+
+		private void completeRental(Rental rental) {
+			// 전달부터 완료까지 실제 상태 전이를 거쳐 숨김 기한을 기록한다.
+			rental.handOver(NOW.plusDays(9));
+			rental.receive(NOW.plusDays(9).plusHours(2));
+			rental.returnItem(NOW.plusDays(11));
+			rental.complete(COMPLETED_AT);
+		}
+
+		private Clock fixedClockAt(LocalDateTime now) {
+			// 기본 Clock과 같은 시간대에서 조회 시각을 고정한다.
+			return Clock.fixed(now.atZone(CLOCK.getZone()).toInstant(), CLOCK.getZone());
+		}
+
 		@Test
 		void 주인이_보면_역할이_주인이고_다음_할_일을_알려준다() {
 			Rental rental = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
@@ -510,11 +570,137 @@ class RentalServiceTest {
 		}
 
 		@Test
-		void 당사자가_아니면_볼_수_없다() {
-			Rental rental = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
-			when(rentalRepository.findById(1L)).thenReturn(Optional.of(rental));
+		void 주인과_대여자는_각각_거래_상대의_번호와_사진을_본다() {
+			// 서로 다른 프로필을 가진 두 회원이 같은 수락 건을 조회한다.
+			givenAcceptedRental();
+			RentalDetailResponse ownerDetail = rentalService.getDetail(1L, 1L);
+			RentalDetailResponse borrowerDetail = rentalService.getDetail(2L, 1L);
 
+			// 양쪽 응답에 상대의 번호 원문과 사진 URL을 각각 돌려주는지 확인한다.
+			assertThat(ownerDetail.counterpartPhone()).isEqualTo(BORROWER_PHONE);
+			assertThat(ownerDetail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
+			assertThat(borrowerDetail.counterpartPhone()).isEqualTo(OWNER_PHONE);
+			assertThat(borrowerDetail.counterpartProfileImageUrl()).isEqualTo(OWNER_PHOTO_URL);
+		}
+
+		@ParameterizedTest
+		@EnumSource(value = RentalStatus.class, names = {"ACCEPTED", "HANDED_OVER", "RECEIVED", "RETURNED"})
+		void 진행_중에는_번호와_사진을_보여주고_숨김_기한은_비워_둔다(RentalStatus status) {
+			// 진행 중인 각 상태에서 옷 주인이 대여자 정보를 조회한다.
+			givenRentalWithStatus(status);
+			RentalDetailResponse detail = rentalService.getDetail(1L, 1L);
+
+			// 진행 중에는 상대 정보가 보이고 완료 후 숨김 기한은 아직 없다.
+			assertThat(detail.counterpartPhone()).isEqualTo(BORROWER_PHONE);
+			assertThat(detail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
+			assertThat(detail.phoneHiddenAt()).isNull();
+		}
+
+		@ParameterizedTest
+		@EnumSource(value = RentalStatus.class, names = {"REQUESTED", "REJECTED", "EXPIRED", "INVALIDATED", "CANCELED"})
+		void 수락_전이거나_완료_없이_종료되면_사진만_보여준다(RentalStatus status) {
+			// 번호 비공개 상태에서도 사진 키를 가진 대여자를 상대방으로 조회한다.
+			givenRentalWithStatus(status);
+			RentalDetailResponse detail = rentalService.getDetail(1L, 1L);
+
+			// 번호와 숨김 기한은 비워 두고 사진 URL은 그대로 제공한다.
+			assertThat(detail.counterpartPhone()).isNull();
+			assertThat(detail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
+			assertThat(detail.phoneHiddenAt()).isNull();
+		}
+
+		@ParameterizedTest(name = "숨김 기한 기준 {0}초")
+		@CsvSource(value = {"-1, " + BORROWER_PHONE, "0, NULL", "1, NULL"}, nullValues = "NULL")
+		void 완료한_거래는_기한_전까지만_번호를_보여주고_숨김_기한은_계속_준다(
+				long secondsFromDeadline, String expectedPhone) {
+			// 실제 완료 거래를 만들고 숨김 기한 1초 전·정각·1초 뒤의 시계를 준비한다.
+			Rental rental = givenAcceptedRental();
+			completeRental(rental);
+			LocalDateTime expectedPhoneHiddenAt = COMPLETED_AT.plusDays(7);
+			Clock clock = fixedClockAt(expectedPhoneHiddenAt.plusSeconds(secondsFromDeadline));
+
+			// 해당 시각에서 번호가 바뀌어도 사진과 저장 기한이 응답에 남는지 확인한다.
+			RentalDetailResponse detail = newRentalService(clock).getDetail(1L, 1L);
+			assertThat(detail.counterpartPhone()).isEqualTo(expectedPhone);
+			assertThat(detail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
+			assertThat(detail.phoneHiddenAt()).isEqualTo(expectedPhoneHiddenAt);
+		}
+
+		@Test
+		void 완료했어도_저장된_숨김_기한이_없으면_번호와_기한을_숨긴다() {
+			// 완료 시각은 유지하고 저장된 숨김 기한만 비운 뒤 완료 직후에 조회한다.
+			Rental rental = givenAcceptedRental();
+			completeRental(rental);
+			ReflectionTestUtils.setField(rental, "phoneHiddenAt", null);
+			Clock clock = fixedClockAt(COMPLETED_AT.plusSeconds(1));
+			RentalDetailResponse detail = newRentalService(clock).getDetail(1L, 1L);
+
+			// 저장 기한이 없으면 번호와 기한은 null이고 사진 URL은 채워진다.
+			assertThat(detail.counterpartPhone()).isNull();
+			assertThat(detail.phoneHiddenAt()).isNull();
+			assertThat(detail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
+		}
+
+		@Test
+		void 탈퇴한_상대의_번호는_진행_중과_완료_직후에도_숨긴다() {
+			// 기존 번호를 보존한 대여자의 회원 상태만 탈퇴로 설정한다.
+			Rental rental = givenAcceptedRental();
+			ReflectionTestUtils.setField(borrower, "status", UserStatus.DELETED);
+
+			// 거래 상태상 공개 가능한 수락 시점과 완료 직후 모두 번호는 숨긴다.
+			assertThat(rentalService.getDetail(1L, 1L).counterpartPhone()).isNull();
+			completeRental(rental);
+			Clock clock = fixedClockAt(COMPLETED_AT.plusSeconds(1));
+			assertThat(newRentalService(clock).getDetail(1L, 1L).counterpartPhone()).isNull();
+		}
+
+		@Test
+		void 정지된_상대의_번호는_진행_중에_보여준다() {
+			// 번호를 가진 대여자를 정지 상태로 두고 수락 건을 조회한다.
+			givenAcceptedRental();
+			ReflectionTestUtils.setField(borrower, "status", UserStatus.SUSPENDED);
+			RentalDetailResponse detail = rentalService.getDetail(1L, 1L);
+
+			// 진행 중 거래에서 정지 회원의 번호 원문도 제공한다.
+			assertThat(detail.counterpartPhone()).isEqualTo(BORROWER_PHONE);
+		}
+
+		@ParameterizedTest
+		@NullAndEmptySource
+		@ValueSource(strings = "   ")
+		void 상대_번호에_내용이_없으면_진행_중이어도_번호를_숨긴다(String phone) {
+			// 공개 가능한 거래에서 상대 번호만 null·빈 문자열·공백으로 바꾼다.
+			givenAcceptedRental();
+			borrower.completeProfile(borrower.getNickname(), phone, BORROWER_PHOTO_KEY);
+			RentalDetailResponse detail = rentalService.getDetail(1L, 1L);
+
+			// 내용 없는 번호는 null로 응답한다.
+			assertThat(detail.counterpartPhone()).isNull();
+		}
+
+		@ParameterizedTest
+		@NullAndEmptySource
+		@ValueSource(strings = "   ")
+		void 상대_사진_키에_내용이_없으면_저장소를_호출하지_않는다(String profileImageKey) {
+			// 상대 번호는 유지하고 상대 사진 키만 null·빈 문자열·공백으로 바꾼다.
+			givenAcceptedRental();
+			borrower.completeProfile(borrower.getNickname(), BORROWER_PHONE, profileImageKey);
+			RentalDetailResponse detail = rentalService.getDetail(1L, 1L);
+
+			// 번호는 공개하고 사진 URL은 비워 두며 저장소 호출은 생략한다.
+			assertThat(detail.counterpartPhone()).isEqualTo(BORROWER_PHONE);
+			assertThat(detail.counterpartProfileImageUrl()).isNull();
+			verify(imageFileStorage, never()).getUrl(any());
+		}
+
+		@Test
+		void 당사자가_아니면_볼_수_없다() {
+			// 양쪽에 사진 키가 있는 수락 건을 제3자가 조회한다.
+			givenAcceptedRental();
+
+			// 권한 오류가 발생하고 저장소에서 사진 URL을 조회하지 않는다.
 			assertError(() -> rentalService.getDetail(3L, 1L), RentalErrorCode.RENTAL_ACCESS_DENIED);
+			verify(imageFileStorage, never()).getUrl(any());
 		}
 
 	}

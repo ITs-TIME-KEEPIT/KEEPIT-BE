@@ -355,13 +355,15 @@ class RentalControllerTest {
 	}
 
 	private static RentalDetailResponse detail() {
+		// 상대 번호와 사진 URL, 숨김 기한이 비어 있는 수락 건을 준비한다.
 		return new RentalDetailResponse(1L, RentalStatus.ACCEPTED, RentalNextAction.HANDOVER, ActorType.OWNER,
 				ActorType.OWNER, 10L, "하객룩 원피스", 1L, "주인", 2L, "대여자",
+				null, null,
 				LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 22), TradeMethod.DIRECT,
 				15000, null, LaundryBy.BORROWER, LaundryMethod.DRY_CLEAN,
 				null, null, null, null,
 				LocalDateTime.of(2026, 11, 11, 10, 0), LocalDateTime.of(2026, 11, 13, 10, 0),
-				LocalDateTime.of(2026, 11, 11, 12, 0), null, null, null, null);
+				LocalDateTime.of(2026, 11, 11, 12, 0), null, null, null, null, null);
 	}
 
 }

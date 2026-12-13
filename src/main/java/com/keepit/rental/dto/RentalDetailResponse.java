@@ -43,6 +43,10 @@ public record RentalDetailResponse(
 		Long borrowerId,
 		@Schema(description = "대여자 닉네임", example = "대여자")
 		String borrowerNickname,
+		@Schema(description = "공개 조건을 충족한 거래 상대 전화번호", example = "01012345678")
+		String counterpartPhone,
+		@Schema(description = "거래 상대 프로필 사진 URL", example = "/local-images/profiles/1.jpg")
+		String counterpartProfileImageUrl,
 		@Schema(description = "받는 날", example = "2026-11-20")
 		LocalDate startDate,
 		@Schema(description = "돌려주는 날", example = "2026-11-22")
@@ -78,14 +82,22 @@ public record RentalDetailResponse(
 		@Schema(description = "반납 일시")
 		LocalDateTime returnedAt,
 		@Schema(description = "거래 완료 일시")
-		LocalDateTime completedAt
+		LocalDateTime completedAt,
+		@Schema(description = "완료한 거래의 전화번호 숨김 일시", example = "2026-11-30T18:00:00")
+		LocalDateTime phoneHiddenAt
 ) {
 
-	public static RentalDetailResponse of(Rental rental, ActorType viewerRole) {
+	public static RentalDetailResponse of(Rental rental, ActorType viewerRole, String counterpartPhone,
+			String counterpartProfileImageUrl) {
+		// 완료한 거래에만 저장된 전화번호 숨김 기한을 내려준다.
+		RentalStatus status = rental.getStatus();
+		LocalDateTime phoneHiddenAt = status == RentalStatus.COMPLETED ? rental.getPhoneHiddenAt() : null;
+
+		// 거래 정보와 조회자 기준의 상대 정보를 상세 응답으로 조립한다.
 		RentalNextAction nextAction = rental.nextAction();
 		return new RentalDetailResponse(
 				rental.getId(),
-				rental.getStatus(),
+				status,
 				nextAction,
 				nextAction.getActorType(),
 				viewerRole,
@@ -95,6 +107,8 @@ public record RentalDetailResponse(
 				rental.getOwner().getNickname(),
 				rental.getBorrower().getId(),
 				rental.getBorrower().getNickname(),
+				counterpartPhone,
+				counterpartProfileImageUrl,
 				rental.getStartDate(),
 				rental.getEndDate(),
 				rental.getTradeMethod(),
@@ -112,7 +126,8 @@ public record RentalDetailResponse(
 				rental.getHandedOverAt(),
 				rental.getReceivedAt(),
 				rental.getReturnedAt(),
-				rental.getCompletedAt());
+				rental.getCompletedAt(),
+				phoneHiddenAt);
 	}
 
 }
