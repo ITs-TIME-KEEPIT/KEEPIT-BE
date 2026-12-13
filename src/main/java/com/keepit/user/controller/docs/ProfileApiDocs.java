@@ -211,7 +211,7 @@ public interface ProfileApiDocs {
 	@ApiResponse(responseCode = "200", description = "내 프로필 조회 성공", useReturnTypeSchema = true,
 			content = @Content(mediaType = APPLICATION_JSON_VALUE,
 					schema = @Schema(ref = "#/components/schemas/SuccessResponseMyProfileResponse"),
-					examples = @ExampleObject(name = "MY_PROFILE", summary = "사진이 없는 내 프로필", value = """
+					examples = @ExampleObject(name = "MY_PROFILE", summary = "내 프로필", value = """
 							{
 							  "success": true,
 							  "timestamp": "2026-12-10 14:30:00",
@@ -250,11 +250,11 @@ public interface ProfileApiDocs {
 					@ApiErrorCodes.Detail(code = "USER_404_1", summary = "조회할 수 없는 회원",
 							description = "대상이 없거나 탈퇴·정지·프로필 미완성 상태인 경우에 모두 같은 응답을 반환한다.")
 			})
-	// 공개 프로필과 활동 요약이 포함된 JSON 예시를 제공한다.
+	// 공개 프로필의 가입 시각과 활동 요약이 담긴 JSON 예시를 제공한다.
 	@ApiResponse(responseCode = "200", description = "회원 프로필 조회 성공", useReturnTypeSchema = true,
 			content = @Content(mediaType = APPLICATION_JSON_VALUE,
 					schema = @Schema(ref = "#/components/schemas/SuccessResponseUserProfileResponse"),
-					examples = @ExampleObject(name = "USER_PROFILE", summary = "사진이 없는 회원의 공개 프로필", value = """
+					examples = @ExampleObject(name = "USER_PROFILE", summary = "다른 사용자의 공개 프로필", value = """
 							{
 							  "success": true,
 							  "timestamp": "2026-12-10 14:30:00",
@@ -264,8 +264,9 @@ public interface ProfileApiDocs {
 							  "data": {
 							    "userId": 42,
 							    "nickname": "옷장정리중",
-							    "profileImageUrl": null,
+							    "profileImageUrl": "/local-images/profiles/42.jpg",
 							    "region": {"regionId": 14, "sido": "서울", "sigungu": "마포구"},
+							    "joinedAt": "2026-10-08T14:30:00",
 							    "clothesCount": 3,
 							    "inProgressRentalCount": 2,
 							    "completedRentalCount": 5

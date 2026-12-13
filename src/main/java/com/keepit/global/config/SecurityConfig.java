@@ -1,14 +1,11 @@
 package com.keepit.global.config;
 
-import com.keepit.user.repository.UserRepository;
+import com.keepit.global.security.PublicEndpoints;
 import com.keepit.global.security.jwt.JwtAccessDeniedHandler;
-import org.springframework.http.HttpMethod;
-import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
-import org.springframework.security.web.util.matcher.OrRequestMatcher;
-import org.springframework.security.web.util.matcher.RequestMatcher;
 import com.keepit.global.security.jwt.JwtAuthenticationEntryPoint;
 import com.keepit.global.security.jwt.JwtAuthenticationFilter;
 import com.keepit.global.security.jwt.JwtTokenProvider;
+import com.keepit.user.repository.UserRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -16,20 +13,13 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @Configuration
 public class SecurityConfig {
 
-	private static final PathPatternRequestMatcher.Builder PATHS = PathPatternRequestMatcher.withDefaults();
-	// 로그인·재발급·프로필 등록은 각 서비스가 용도에 맞는 토큰을 검사한다.
-	private static final RequestMatcher PUBLIC_OR_REGISTRATION = new OrRequestMatcher(
-			PATHS.matcher(HttpMethod.POST, "/api/v1/auth/kakao/login"),
-			PATHS.matcher(HttpMethod.POST, "/api/v1/auth/kakao/refresh"),
-			PATHS.matcher(HttpMethod.POST, "/api/v1/users/profile"),
-			// 가입 전에도 닉네임을 확인할 수 있도록 GET 조회를 공개한다.
-			PATHS.matcher(HttpMethod.GET, "/api/v1/users/nickname/availability"),
-			PATHS.matcher("/swagger-ui.html"), PATHS.matcher("/swagger-ui/**"),
-			PATHS.matcher("/v3/api-docs/**"), PATHS.matcher("/actuator/health"));
+	// 접근 허용과 JWT 검사 제외에 Swagger와 같은 공개 경로 목록을 사용한다.
+	private static final RequestMatcher PUBLIC_OR_REGISTRATION = PublicEndpoints.requestMatcher();
 
 	private final JwtTokenProvider jwtTokenProvider;
 	private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;

@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.keepit.TestcontainersConfiguration;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -26,6 +28,22 @@ class RentalApiDocsTest {
 
 	@Autowired
 	MockMvc mvc;
+
+	@ParameterizedTest
+	@CsvSource({"/api/v1/clothes/{clothesId}/rentals, post", "/api/v1/rentals/{rentalId}, get"})
+	void protectedRentalOperationsDocumentAuthenticationErrors(String path, String method) throws Exception {
+		// 개별 오류 선언이 없는 대여 API에도 공통 401·403 응답과 코드별 예시가 있어야 한다.
+		String responses = "$.paths['" + path + "']." + method + ".responses";
+		String unauthorized = responses + "['401'].content['application/json']";
+		String forbidden = responses + "['403'].content['application/json']";
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath(unauthorized + ".schema['$ref']").value("#/components/schemas/ErrorResponse"))
+				.andExpect(jsonPath(unauthorized + ".examples.*.value.code", Matchers.contains("GLOBAL_401")))
+				.andExpect(jsonPath(forbidden + ".schema['$ref']").value("#/components/schemas/ErrorResponse"))
+				.andExpect(jsonPath(forbidden + ".examples.*.value.code",
+						Matchers.containsInAnyOrder("AUTH_403_1", "AUTH_403_2")));
+	}
 
 	@Test
 	void 체크포인트_사진_스키마는_옷_상세_사진과_따로_보인다() throws Exception {

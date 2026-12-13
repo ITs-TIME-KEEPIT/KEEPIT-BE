@@ -46,9 +46,10 @@ class ProfileApiDocsTest {
 		assertThat(example.at("/data/profileImageUrl").isNull()).isTrue();
 		assertThat(example.at("/data/region/regionId").asInt()).isEqualTo(14);
 
-		// 전화번호는 내 프로필에만 있고 진행 중 집계는 네 상태를 모두 설명한다.
+		// 내 프로필은 전화번호와 진행 중 집계 기준을 설명하며 가입 시각은 표시하지 않는다.
 		JsonNode properties = profileProperties(document, success, "MyProfileResponse");
 		assertThat(properties.path("phone").path("type").asString()).isEqualTo("string");
+		assertThat(properties.has("joinedAt")).isFalse();
 		assertThat(properties.at("/phone/description").asString()).contains("그대로", "마스킹");
 		assertThat(properties.at("/inProgressRentalCount/description").asString())
 				.contains("ACCEPTED", "HANDED_OVER", "RECEIVED", "RETURNED");
@@ -62,14 +63,15 @@ class ProfileApiDocsTest {
 	@Test
 	@DisplayName("회원 프로필 문서는 활동 요약과 오류 예시를 제공하고 전화번호를 제외한다")
 	void documentsPublicProfileResponseAndErrors() throws Exception {
-		// 성공 예시와 연결된 스키마 모두 세 집계 필드를 포함하고 전화번호는 노출하지 않는다.
+		// 성공 예시와 스키마 모두 가입 시각과 세 집계 필드를 포함하고 전화번호는 노출하지 않는다.
 		JsonNode document = readApiDocs();
 		JsonNode responses = document.path("paths").path("/api/v1/users/{userId}").at("/get/responses");
 		JsonNode success = responses.path("200").at(JSON_CONTENT);
 		JsonNode example = success.at("/examples/USER_PROFILE/value");
 		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");
-		assertThat(example.at("/data/profileImageUrl").isNull()).isTrue();
-		String[] publicFields = {"userId", "nickname", "profileImageUrl", "region", "clothesCount",
+		assertThat(example.at("/data/profileImageUrl").asString()).isEqualTo("/local-images/profiles/42.jpg");
+		assertThat(example.at("/data/joinedAt").asString()).isEqualTo("2026-10-08T14:30:00");
+		String[] publicFields = {"userId", "nickname", "profileImageUrl", "region", "joinedAt", "clothesCount",
 				"inProgressRentalCount", "completedRentalCount"};
 		assertThat(example.path("data").propertyNames()).containsExactlyInAnyOrder(publicFields);
 		assertThat(profileProperties(document, success, "UserProfileResponse").propertyNames())

@@ -2,6 +2,7 @@ package com.keepit.global.config;
 
 import com.keepit.global.response.ErrorResponse;
 import com.keepit.global.swagger.ApiErrorCodesCustomizer;
+import com.keepit.global.swagger.AuthenticationErrorOpenApiCustomizer;
 import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -22,6 +23,12 @@ public class SwaggerConfig {
 	public ApiErrorCodesCustomizer apiErrorCodesCustomizer() {
 		// 오류 코드를 선언한 API에 상태별 스키마와 예시를 적용한다.
 		return new ApiErrorCodesCustomizer();
+	}
+
+	@Bean
+	public AuthenticationErrorOpenApiCustomizer authenticationErrorOpenApiCustomizer() {
+		// 일반 JWT 검사 대상 API에 공통 인증 오류를 문서화한다.
+		return new AuthenticationErrorOpenApiCustomizer();
 	}
 
 	@Bean
