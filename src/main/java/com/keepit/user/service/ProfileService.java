@@ -161,10 +161,10 @@ public class ProfileService {
 		User user = findVisibleUser(userId);
 		ActivitySummary activity = countActivity(user.getId());
 
-		// 다른 회원이 볼 수 있는 프로필 정보와 활동 요약을 담는다.
+		// 공개 프로필의 가입 시각에는 이미 조회한 회원의 생성 시각을 담는다.
 		return new UserProfileResponse(user.getId(), user.getNickname(), profileImageUrl(user),
-				RegionResponse.from(user.getRegion()), activity.clothesCount(), activity.inProgressRentalCount(),
-				activity.completedRentalCount());
+				RegionResponse.from(user.getRegion()), user.getCreatedAt(), activity.clothesCount(),
+				activity.inProgressRentalCount(), activity.completedRentalCount());
 	}
 
 	private ActivitySummary countActivity(Long userId) {

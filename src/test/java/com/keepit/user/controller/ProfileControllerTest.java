@@ -14,6 +14,7 @@ import com.keepit.user.entity.User;
 import com.keepit.user.repository.UserRepository;
 import com.keepit.user.service.ProfileService;
 import jakarta.persistence.EntityManager;
+import java.time.format.DateTimeFormatter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -74,10 +75,12 @@ class ProfileControllerTest {
 
 	@ParameterizedTest
 	@ValueSource(booleans = {false, true})
-	@DisplayName("본인 ID로 요청해도 활동 요약을 반환하고 전화번호 키는 제공하지 않는다")
+	@DisplayName("회원 ID로 조회하면 가입 시각과 활동 요약을 반환하고 전화번호 키는 제공하지 않는다")
 	void returnsOnlyPublicProfileFields(boolean ownProfile) throws Exception {
 		Long targetId = ownProfile ? requesterId : saveMember("public-profile-target", TARGET_NICKNAME, "01098765432");
 		String nickname = ownProfile ? REQUESTER_NICKNAME : TARGET_NICKNAME;
+		// 조회 대상 회원의 DB 생성 시각을 API와 같은 ISO 형식으로 비교한다.
+		String createdAt = users.findById(targetId).orElseThrow().getCreatedAt().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 
 		mvc.perform(get(PATH, targetId).header(HttpHeaders.AUTHORIZATION, authorization))
 				.andExpect(status().isOk())
@@ -89,6 +92,7 @@ class ProfileControllerTest {
 				.andExpect(jsonPath("$.data.region.regionId").value(14))
 				.andExpect(jsonPath("$.data.region.sido").value("서울"))
 				.andExpect(jsonPath("$.data.region.sigungu").value("마포구"))
+				.andExpect(jsonPath("$.data.joinedAt").value(createdAt))
 				.andExpect(jsonPath("$.data.phone").doesNotHaveJsonPath())
 				.andExpect(jsonPath("$.data.clothesCount").value(0))
 				.andExpect(jsonPath("$.data.inProgressRentalCount").value(0))

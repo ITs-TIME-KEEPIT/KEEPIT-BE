@@ -148,10 +148,15 @@ class ProfileServiceQueryTest {
 	@Test
 	@DisplayName("공개 프로필은 세 쿼리로 회원과 활동 요약을 조회하고 활동이 없으면 0을 반환한다")
 	void returnsThePublicProfileWithoutActivityInThreeQueries() {
-		// 영속성 컨텍스트를 비운 뒤 공개 프로필 조회에서 실행된 SQL만 센다.
+		// 가입 시각을 고정해 조회 결과가 DB 생성 시각을 그대로 사용하는지 확인한다.
 		User member = em.persist(User.builder().kakaoId("public-profile").nickname("공개회원")
 				.phone(PHONE).profileImageKey("profiles/public.jpg").build());
-		flushAndClear();
+		LocalDateTime createdAt = LocalDateTime.of(2026, 10, 8, 14, 30, 0, 123_456_000);
+		em.flush();
+		jdbc.update("update users set created_at = ? where id = ?", createdAt, member.getId());
+		em.clear();
+
+		// 영속성 컨텍스트를 비운 뒤 공개 프로필 조회에서 실행된 SQL만 센다.
 		Statistics statistics = em.getEntityManager().getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
 		long before = statistics.getPrepareStatementCount();
 
@@ -159,7 +164,7 @@ class ProfileServiceQueryTest {
 
 		assertThat(statistics.getPrepareStatementCount() - before).isEqualTo(3);
 		assertThat(profile).isEqualTo(new UserProfileResponse(member.getId(), "공개회원", "/local-images/profiles/public.jpg",
-				new RegionResponse(14, "서울", "마포구"), 0, 0, 0));
+				new RegionResponse(14, "서울", "마포구"), createdAt, 0, 0, 0));
 	}
 
 	@Test

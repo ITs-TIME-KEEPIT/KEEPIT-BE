@@ -2,6 +2,7 @@ package com.keepit.user.dto;
 
 import com.keepit.clothing.dto.RegionResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDateTime;
 
 // 회원 ID로 조회할 때 공개하는 프로필 정보와 활동 집계 기준을 설명한다.
 public record UserProfileResponse(
@@ -15,6 +16,8 @@ public record UserProfileResponse(
 		@Schema(description = "회원 지역. 현재 모든 회원의 기본 지역은 서울 마포구(ID 14)다. "
 				+ "regionId는 지역 ID, sido는 시·도, sigungu는 시·군·구다.")
 		RegionResponse region,
+		@Schema(description = "회원 가입 시각. 앱은 `2026.10 가입`처럼 연·월만 표시한다.", example = "2026-10-08T14:30:00")
+		LocalDateTime joinedAt,
 		@Schema(description = "조회 대상 회원이 올린 옷의 개수. 삭제한 옷은 제외하고 대여 중지한 옷은 포함한다.", example = "3")
 		long clothesCount,
 		@Schema(description = "조회 대상 회원이 빌렸거나 빌려준 거래 중 진행 중인 건수. ACCEPTED는 옷 주인이 신청을 수락한 상태, "
