@@ -21,6 +21,7 @@ import com.keepit.rental.entity.RentalPeriod;
 import com.keepit.rental.entity.RentalStatus;
 import com.keepit.rental.entity.TradeMethod;
 import com.keepit.user.dto.MyProfileResponse;
+import com.keepit.user.dto.UserProfileResponse;
 import com.keepit.user.entity.User;
 import com.keepit.user.exception.UserErrorCode;
 import com.keepit.user.repository.ProfileQueryRepository;
@@ -28,6 +29,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -41,7 +44,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
-@DataJpaTest
+@DataJpaTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfiguration.class, JpaConfig.class, ProfileQueryService.class, ProfileQueryRepository.class,
 		ImageFileStorage.class, LocalFileUploader.class})
@@ -135,20 +138,44 @@ class ProfileQueryServiceTest {
 	}
 
 	@Test
-	@DisplayName("없거나 정지·탈퇴·프로필 미완성인 회원은 모두 같은 조회 오류를 반환한다")
+	@DisplayName("공개 프로필은 회원과 지역을 한 번에 조회해 네 필드를 반환한다")
+	void returnsThePublicProfileWithOneQuery() {
+		// 영속성 컨텍스트를 비운 뒤 공개 프로필 조회에서 실행된 SQL만 센다.
+		User member = em.persist(User.builder().kakaoId("public-profile").nickname("공개회원")
+				.phone(PHONE).profileImageKey("profiles/public.jpg").build());
+		flushAndClear();
+		Statistics statistics = em.getEntityManager().getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
+		long before = statistics.getPrepareStatementCount();
+
+		UserProfileResponse profile = service.getUserProfile(member.getId());
+
+		assertThat(statistics.getPrepareStatementCount() - before).isEqualTo(1);
+		assertThat(profile).isEqualTo(new UserProfileResponse(member.getId(), "공개회원", "/local-images/profiles/public.jpg",
+				new RegionResponse(14, "서울", "마포구")));
+	}
+
+	@Test
+	@DisplayName("없거나 정지·탈퇴·프로필 미완성인 회원은 내 프로필과 공개 프로필에서 모두 같은 오류를 반환한다")
 	void hidesMembersThatAreNotActiveAndComplete() {
 		// 정지·탈퇴한 회원은 프로필을 완성해도 조회할 수 없어야 한다.
 		User suspended = persistUser("profile-suspended", "정지회원");
 		User deleted = persistUser("profile-deleted", "탈퇴회원");
-		User incomplete = em.persist(User.builder().kakaoId("profile-incomplete").nickname("미완성회원")
+		// 닉네임과 전화번호 중 하나라도 없거나 공백이면 프로필을 공개하지 않는다.
+		User missingNickname = em.persist(User.builder().kakaoId("profile-missing-nickname").phone(PHONE).build());
+		User blankNickname = persistUser("profile-blank-nickname", "   ");
+		User missingPhone = em.persist(User.builder().kakaoId("profile-missing-phone").nickname("전화번호없음").build());
+		User blankPhone = em.persist(User.builder().kakaoId("profile-blank-phone").nickname("전화번호공백")
 				.phone("   ").build());
 		em.flush();
 		jdbc.update("update users set status = 'SUSPENDED' where id = ?", suspended.getId());
 		jdbc.update("update users set status = 'DELETED' where id = ?", deleted.getId());
 		em.clear();
 
-		for (Long userId : List.of(Long.MAX_VALUE, suspended.getId(), deleted.getId(), incomplete.getId())) {
+		for (Long userId : List.of(Long.MAX_VALUE, suspended.getId(), deleted.getId(), missingNickname.getId(),
+				blankNickname.getId(), missingPhone.getId(), blankPhone.getId())) {
 			assertThatExceptionOfType(BaseException.class).isThrownBy(() -> service.getMyProfile(userId))
+					.satisfies(exception -> assertThat(exception.getResponseCode()).isEqualTo(UserErrorCode.USER_NOT_FOUND));
+			assertThatExceptionOfType(BaseException.class).isThrownBy(() -> service.getUserProfile(userId))
 					.satisfies(exception -> assertThat(exception.getResponseCode()).isEqualTo(UserErrorCode.USER_NOT_FOUND));
 		}
 	}

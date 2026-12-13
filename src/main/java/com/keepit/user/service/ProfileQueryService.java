@@ -5,6 +5,7 @@ import com.keepit.global.exception.BaseException;
 import com.keepit.image.service.ImageFileStorage;
 import com.keepit.rental.entity.RentalStatus;
 import com.keepit.user.dto.MyProfileResponse;
+import com.keepit.user.dto.UserProfileResponse;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.exception.UserErrorCode;
@@ -39,6 +40,13 @@ public class ProfileQueryService {
 		return new MyProfileResponse(user.getId(), user.getNickname(), profileImageUrl(user),
 				RegionResponse.from(user.getRegion()), user.getPhone(), clothesCount,
 				rentalActivity.inProgressCount(), rentalActivity.completedCount());
+	}
+
+	public UserProfileResponse getUserProfile(Long userId) {
+		// 조회 가능한 회원과 지역을 한 번에 읽어 공개 필드만 응답에 담는다.
+		User user = findVisibleUser(userId);
+		return new UserProfileResponse(user.getId(), user.getNickname(), profileImageUrl(user),
+				RegionResponse.from(user.getRegion()));
 	}
 
 	private User findVisibleUser(Long userId) {

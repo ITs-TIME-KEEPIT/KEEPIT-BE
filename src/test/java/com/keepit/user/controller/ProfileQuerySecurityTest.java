@@ -47,6 +47,16 @@ class ProfileQuerySecurityTest {
 	}
 
 	@Test
+	@DisplayName("토큰 없이 다른 회원의 프로필을 요청하면 401 GLOBAL_401을 반환한다")
+	void rejectsAnonymousRequestsForAnotherMembersProfile() throws Exception {
+		// 조회 대상이 실제로 있어도 인증 없이 공개 프로필을 조회할 수 없다.
+		User user = saveCompletedUser();
+		mvc.perform(get("/api/v1/users/{userId}", user.getId()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("GLOBAL_401"));
+	}
+
+	@Test
 	@DisplayName("유효한 토큰이 있어도 정지된 회원은 403 AUTH_403_1을 받는다")
 	void rejectsSuspendedMembers() throws Exception {
 		// 로그인한 뒤 회원이 정지되면 기존 토큰으로도 조회할 수 없다.
