@@ -47,13 +47,31 @@ Authorization: Bearer <KEEPIT refreshToken>
 
 헤더가 없거나 형식이 잘못되면 `400 AUTH_400_4`, 토큰이 만료됐거나 더 이상 유효하지 않으면 `401 AUTH_401_3`, 정지 회원은 `403 AUTH_403_1`을 반환한다.
 
+## 닉네임 중복 확인
+
+프로필 등록 전 중복 확인 버튼을 누르면 `GET /api/v1/users/nickname/availability?nickname=옷장정리`를 호출한다. 인증이 필요 없는 공개 API이므로 `Authorization` 헤더 없이 보낸다.
+
+```bash
+curl --get 'https://api.example.com/api/v1/users/nickname/availability' \
+  --data-urlencode 'nickname=옷장정리'
+```
+
+| 응답 | 의미 |
+|---|---|
+| `200`, `data.available: true` | 조회 시점에 사용 가능한 닉네임 |
+| `200`, `data.available: false` | 이미 사용 중인 닉네임 |
+| `400 GLOBAL_400_3` | `nickname` 쿼리 파라미터 누락 |
+| `400 AUTH_400_2` | 빈 값, 공백만 있는 값 또는 닉네임 규칙 위반 |
+
+중복 확인은 닉네임을 예약하지 않는다. 다른 회원이 먼저 등록해 프로필 제출 시 `409 AUTH_409_2`를 받으면 사용자에게 다른 닉네임을 입력하도록 안내한다. 입력이 바뀌면 이전 확인 결과를 지우고, 이전 입력에 대한 응답이 늦게 도착하면 화면에 표시하지 않는다. 응답은 캐시하지 않는다(`Cache-Control: no-store`).
+
 ## 프로필 제출
 
 앱은 `POST /api/v1/users/profile`에 `multipart/form-data`로 프로필을 제출한다. 요청 헤더에 `Authorization: Bearer <signupToken>`을 보낸다.
 
 | 필드 | 필수 여부 | 값 |
 |---|---|---|
-| `nickname` | 필수 | 앞뒤 공백 제거 후 유니코드 코드 포인트 기준 2~10자. 유니코드 문자·결합문자·숫자, ASCII 공백, 점(.), 밑줄(_), 하이픈(-), 가운뎃점(·), 아포스트로피(' 또는 ’)를 허용한다. |
+| `nickname` | 필수 | 양끝 ASCII 공백 제거 후 완성형 한글(가~힣)·영문·숫자 2~10자. 남은 공백과 특수문자는 사용할 수 없다. 대소문자를 구분하며 다른 회원과 중복할 수 없다. |
 | `phone` | 필수 | 입력 원문 그대로 ASCII 숫자 1~20자리 |
 | `termsAgreed` | 필수 | 서비스 이용약관에 동의하면 `true`를 보낸다. |
 | `privacyAgreed` | 필수 | 개인정보 처리방침에 동의하면 `true`를 보낸다. |
@@ -80,9 +98,11 @@ curl -X POST 'https://api.example.com/api/v1/users/profile' \
 
 ## 닉네임 중복 기준
 
-닉네임은 앞뒤 ASCII 공백을 제거한 뒤 기존 MySQL 정렬 규칙인 `utf8mb4_unicode_ci`로 비교한다. 예를 들어 `Café`와 `cafe`는 같은 이름이다. 탈퇴한 회원의 닉네임도 예약되며, 같은 계정이 재가입하면서 다른 이름을 선택하면 이전 이름을 사용할 수 있다.
+닉네임은 양끝 ASCII 공백을 제거한 뒤 비교한다. V8부터는 대소문자를 구분하는 바이너리 비교를 사용한다. `Mint`와 `mint`는 서로 다른 닉네임이고, `"  Mint "`로 등록하면 `Mint`를 점유한다. 탈퇴·정지 회원도 닉네임을 유지하므로 다른 회원은 해당 닉네임을 사용할 수 없다.
 
-기존 데이터에 중복이 있으면 V5 고유 인덱스 생성이 실패한다. 배포 전에 다음 조회로 충돌하는 회원을 확인하고 닉네임을 정리한다. 회원의 기존 닉네임은 자동 변경하지 않는다.
+### V5 적용 당시 기록
+
+아래 쿼리는 V5 고유 인덱스를 만들기 전에 당시 정렬 규칙(`utf8mb4_unicode_ci`)에서 충돌하는 닉네임을 확인하기 위한 것이다. V5에서 구분한 닉네임은 V8에서도 구분하므로 기존 데이터에서 새 중복이 생기지 않는다.
 
 ```sql
 SELECT TRIM(nickname) AS nickname, COUNT(*) AS members, GROUP_CONCAT(id ORDER BY id) AS member_ids

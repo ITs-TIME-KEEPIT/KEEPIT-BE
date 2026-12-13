@@ -244,6 +244,31 @@ class EntityMappingTest {
 	}
 
 	@Test
+	@DisplayName("닉네임 고유 인덱스는 앞뒤 공백을 제거하고 대소문자를 구분하며 빈 닉네임은 허용한다")
+	void nicknameIndexDistinguishesCaseAfterTrimming() {
+		// 닉네임이 비어 있는 회원과 대소문자만 다른 회원은 모두 저장할 수 있다.
+		em.persist(user("nickname-null", null));
+		em.persist(user("nickname-empty", ""));
+		em.persist(user("nickname-spaces", "   "));
+		em.persist(user("nickname-capitalized", "  Mint  "));
+		em.persistAndFlush(user("nickname-lowercase", "mint"));
+
+		// 등록 서비스가 사용하는 고유 인덱스 이름과 기존 컬럼의 정렬 규칙을 확인한다.
+		assertThat(jdbc.queryForObject("""
+				SELECT NON_UNIQUE FROM information_schema.statistics
+				WHERE table_schema = DATABASE() AND table_name = 'users' AND index_name = 'uk_users_nickname'
+				""", Integer.class)).isZero();
+		assertThat(jdbc.queryForObject("""
+				SELECT COLLATION_NAME FROM information_schema.columns
+				WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'nickname'
+				""", String.class)).isEqualTo("utf8mb4_unicode_ci");
+
+		// 앞뒤 공백을 제외하고 대소문자까지 같으면 중복이다.
+		assertThatThrownBy(() -> em.persistAndFlush(user("nickname-duplicate", "Mint")))
+				.isInstanceOf(PersistenceException.class);
+	}
+
+	@Test
 	@DisplayName("같은 시도와 시군구로 지역을 중복 저장할 수 없다")
 	void duplicateRegion() {
 		em.flush();

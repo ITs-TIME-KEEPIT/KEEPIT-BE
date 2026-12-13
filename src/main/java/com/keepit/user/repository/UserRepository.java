@@ -54,4 +54,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
 	Optional<User> findByKakaoId(String kakaoId);
 
+	// 탈퇴·정지된 회원도 닉네임을 점유하므로 모든 회원을 고유 인덱스와 같은 비교식으로 조회한다.
+	@Query(value = """
+			SELECT EXISTS (
+			    SELECT 1 FROM users
+			    WHERE (CASE WHEN OCTET_LENGTH(TRIM(nickname)) > 0 THEN TRIM(nickname) ELSE NULL END) COLLATE utf8mb4_0900_bin = :nickname
+			)
+			""", nativeQuery = true)
+	int nicknameExists(@Param("nickname") String nickname);
+
 }

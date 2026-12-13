@@ -290,6 +290,7 @@ class KakaoFlowIntegrationTest {
 	}
 
 	private static final String PROFILE = "/api/v1/users/profile";
+	private static final String NICKNAME_AVAILABILITY = "/api/v1/users/nickname/availability";
 
 	private static MockMultipartHttpServletRequestBuilder agreedProfileRequest() {
 		// 동의와 무관한 등록 시나리오는 요청마다 두 필수값을 갖춘 새 폼을 만든다.
@@ -657,17 +658,18 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
-	void enforcesTwoToTenUnicodeCodePointsAndPreservesLeadingPhoneZeroes() throws Exception {
+	void enforcesNicknameLengthAndPreservesLeadingPhoneZeroes() throws Exception {
 		String token = members.login("24135").signupToken();
-		String name = "𠮷김·’N-e\u0301_'";
-		assertThat(name.codePointCount(0, name.length())).isEqualTo(10);
-		// 필수 동의를 포함해 닉네임 길이 경계와 전화번호 원문 보존을 확인한다.
+		String name = "가나다라마Ab123";
+		assertThat(name).hasSize(10);
+		// 양끝 공백을 뺀 닉네임이 1자이거나 11자이면 거절한다.
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
-				.param("nickname", " 𠮷 ").param("phone", "00123456"))
+				.param("nickname", " 가 ").param("phone", "00123456"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", name + "김").param("phone", "00123456"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
+		// 한글·영문·숫자를 섞은 10자 닉네임은 양끝 공백만 빼고 저장하며 전화번호의 앞자리 0을 보존한다.
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + token)
 				.param("nickname", " " + name + " ").param("phone", "00123456")).andExpect(status().isOk());
 		var saved = users.findByKakaoId("24135").orElseThrow();
@@ -686,14 +688,78 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
+	void nicknameAvailabilityIsPublicAndCaseSensitive() throws Exception {
+		// 앞뒤 공백이 남아 있는 기존 닉네임도 등록 때와 같은 기준으로 비교한다.
+		users.saveAndFlush(User.builder().kakaoId("24291").nickname("  Maple  ").build());
+		availability(" Maple ").andExpect(status().isOk())
+				.andExpect(header().string(HttpHeaders.CACHE_CONTROL, org.hamcrest.Matchers.containsString("no-store")))
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data.size()").value(1))
+				.andExpect(jsonPath("$.data.available").isBoolean())
+				.andExpect(jsonPath("$.data.available").value(false));
+		for (String nickname : List.of("maple", "가A")) {
+			availability(nickname).andExpect(status().isOk())
+					.andExpect(jsonPath("$.data.size()").value(1))
+					.andExpect(jsonPath("$.data.available").isBoolean())
+					.andExpect(jsonPath("$.data.available").value(true));
+		}
+
+		// 공개 GET은 인증 헤더를 무시하고 같은 경로의 POST는 인증을 요구한다.
+		mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", "maple")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer garbage"))
+				.andExpect(status().isOk());
+		mvc.perform(post(NICKNAME_AVAILABILITY).param("nickname", "maple"))
+				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void nicknameAvailabilityDistinguishesMissingAndInvalidInput() throws Exception {
+		// 파라미터 자체를 보내지 않으면 누락 오류를 반환하는지 확인한다.
+		mvc.perform(get(NICKNAME_AVAILABILITY)).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		// 파라미터가 있어도 닉네임 규칙을 위반하면 입력 오류를 반환한다.
+		for (String nickname : List.of("", "   ", "가_나", "\t가나", "12345678901")) {
+			availability(nickname).andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("AUTH_400_2"));
+		}
+	}
+
+	@Test
+	void deletedAndSuspendedMembersKeepNicknamesUnavailable() throws Exception {
+		// 닉네임을 등록한 회원을 각각 탈퇴와 정지 상태로 바꾼다.
+		User deleted = users.saveAndFlush(User.builder().kakaoId("24292").nickname("탈퇴71").build());
+		User suspended = users.saveAndFlush(User.builder().kakaoId("24293").nickname("정지71").build());
+		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", deleted.getId());
+		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", suspended.getId());
+
+		// 두 회원의 닉네임이 계속 사용 중으로 조회되는지 확인한다.
+		for (String nickname : List.of("탈퇴71", "정지71")) {
+			availability(nickname).andExpect(status().isOk())
+					.andExpect(jsonPath("$.data.available").value(false));
+		}
+	}
+
+	private ResultActions availability(String nickname) throws Exception {
+		// 인증 헤더 없이 닉네임을 쿼리 파라미터로 보내 공개 API를 호출한다.
+		return mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", nickname));
+	}
+
+	@Test
 	void twoMembersCompetingForTheSameNicknameCanRetryAfterConflict() throws Exception {
 		String first = members.login("24140").signupToken();
 		String second = members.login("24141").signupToken();
+		// 두 회원 모두 사용 가능하다는 응답을 받아도 닉네임은 등록 전까지 예약되지 않는다.
+		for (String signupToken : List.of(first, second)) {
+			mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", "Cafe")
+							.header(HttpHeaders.AUTHORIZATION, "Bearer " + signupToken))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(true));
+		}
 		var gate = new CountDownLatch(1);
 		var pool = Executors.newFixedThreadPool(2);
 		try {
-			var one = pool.submit(() -> { gate.await(); return register(first, " Café ").andReturn().getResponse(); });
-			var two = pool.submit(() -> { gate.await(); return register(second, "cafe").andReturn().getResponse(); });
+			// 양끝 공백을 제거하면 같은 닉네임이 되는 두 요청을 동시에 보낸다.
+			var one = pool.submit(() -> { gate.await(); return register(first, " Cafe ").andReturn().getResponse(); });
+			var two = pool.submit(() -> { gate.await(); return register(second, "Cafe").andReturn().getResponse(); });
 			gate.countDown();
 			var a = one.get(30, TimeUnit.SECONDS);
 			var b = two.get(30, TimeUnit.SECONDS);
@@ -707,13 +773,20 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
+	void registrationAcceptsNicknamesDifferingOnlyByCase() throws Exception {
+		// 서로 다른 두 회원이 대소문자만 다른 닉네임으로 각각 등록한다.
+		register(members.login("24144").signupToken(), "Kiwi").andExpect(status().isOk());
+		register(members.login("24145").signupToken(), "kiwi").andExpect(status().isOk());
+	}
+
+	@Test
 	void withdrawnMemberReservesNicknameUntilChoosingAnotherOne() throws Exception {
 		User previous = users.saveAndFlush(User.builder().kakaoId("24142").nickname("  Olive ").phone("01000000000").build());
 		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", previous.getId());
 		String pending = members.login("24143").signupToken();
-		register(pending, "olive").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_2"));
+		register(pending, "Olive").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_2"));
 		register(members.login("24142").signupToken(), "Lemon").andExpect(status().isOk());
-		register(pending, "olive").andExpect(status().isOk());
+		register(pending, "Olive").andExpect(status().isOk());
 	}
 
 	private ResultActions register(String token, String nickname) throws Exception {
@@ -725,8 +798,10 @@ class KakaoFlowIntegrationTest {
 	@Test
 	void rejectsMarkupControlsAndNonAsciiPhoneCharacters() throws Exception {
 		String token = "Bearer " + members.login("24136").signupToken();
-		// 동의를 갖춘 폼에서 닉네임과 전화번호의 금지 문자를 각각 확인한다.
-		for (String nickname : List.of("<b>이름</b>", "이름\n끝", "이름\u202E끝", "   ")) {
+		// 허용 범위 밖의 문자나 공백이 남거나 닉네임이 너무 짧으면 거절한다.
+		for (String nickname : List.of("<b>이름</b>", "이름\n끝", "이름\u202E끝", "   ",
+				"가 나", "가_나", "옷장정리중!", "Café", "e\u0301e", "ㄱ나", "Ａ１", "가",
+				"\t가나", "가나\n", "\u00A0가나")) {
 			mvc.perform(agreedProfileRequest().header("Authorization", token)
 					.param("nickname", nickname).param("phone", "01012345678"))
 					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_2"));
