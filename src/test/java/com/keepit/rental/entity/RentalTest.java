@@ -12,8 +12,11 @@ import com.keepit.user.entity.User;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class RentalTest {
@@ -269,6 +272,16 @@ class RentalTest {
 			return rental;
 		}
 
+		private Rental completed(LocalDateTime completedAt) {
+			// 실제 상태 전이를 거쳐 완료 시각과 연락처 숨김 기한을 기록한다.
+			Rental rental = accepted();
+			rental.handOver(NOW.plusDays(9));
+			rental.receive(NOW.plusDays(9).plusHours(2));
+			rental.returnItem(NOW.plusDays(11));
+			rental.complete(completedAt);
+			return rental;
+		}
+
 		@Test
 		void 전달_수령_반납_완료_순서로_진행된다() {
 			Rental rental = accepted();
@@ -306,6 +319,57 @@ class RentalTest {
 			rental.complete(NOW.plusDays(11));
 
 			assertThat(rental.getPhoneHiddenAt()).isEqualTo(NOW.plusDays(11).plusDays(7));
+		}
+
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = RentalStatus.class, names = {"ACCEPTED", "HANDED_OVER", "RECEIVED", "RETURNED"})
+		@DisplayName("진행 중인 거래는 연락처를 공개한다")
+		void 진행_중인_거래는_연락처를_공개한다(RentalStatus status) {
+			// 신청 픽스처에 대상 상태를 설정해 상태별 공개 규칙을 검증한다.
+			Rental rental = requested();
+			ReflectionTestUtils.setField(rental, "status", status);
+
+			// 완료 기한이 없는 진행 중 상태에서도 연락처를 공개한다.
+			assertThat(rental.isContactVisible(NOW)).isTrue();
+		}
+
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = RentalStatus.class, names = {"REQUESTED", "REJECTED", "EXPIRED", "INVALIDATED", "CANCELED"})
+		@DisplayName("수락 전이거나 완료 없이 종료된 거래는 연락처를 숨긴다")
+		void 수락_전이거나_완료_없이_종료된_거래는_연락처를_숨긴다(RentalStatus status) {
+			// 신청 픽스처에 만료를 포함한 비공개 대상 상태를 각각 설정한다.
+			Rental rental = requested();
+			ReflectionTestUtils.setField(rental, "status", status);
+
+			// 각 상태에서 연락처가 숨겨지는지 확인한다.
+			assertThat(rental.isContactVisible(NOW)).isFalse();
+		}
+
+		@Test
+		@DisplayName("완료한 거래는 완료 7일 뒤 숨김 기한에 도달하면 연락처를 숨긴다")
+		void 완료한_거래는_숨김_기한_전까지만_연락처를_공개한다() {
+			// 완료 시각을 고정하고 명세의 7일을 더해 기대 기한을 구한다.
+			LocalDateTime completedAt = NOW.plusDays(11).plusHours(3);
+			Rental rental = completed(completedAt);
+			LocalDateTime expectedPhoneHiddenAt = completedAt.plusDays(7);
+
+			// 저장된 기한과 기한 1초 전·정각·1초 뒤의 공개 여부를 확인한다.
+			assertThat(rental.getPhoneHiddenAt()).isEqualTo(expectedPhoneHiddenAt);
+			assertThat(rental.isContactVisible(expectedPhoneHiddenAt.minusSeconds(1))).isTrue();
+			assertThat(rental.isContactVisible(expectedPhoneHiddenAt)).isFalse();
+			assertThat(rental.isContactVisible(expectedPhoneHiddenAt.plusSeconds(1))).isFalse();
+		}
+
+		@Test
+		@DisplayName("완료한 거래에 숨김 기한이 없으면 연락처를 숨긴다")
+		void 완료한_거래에_숨김_기한이_없으면_연락처를_숨긴다() {
+			// 완료 시각은 남기고 저장된 숨김 기한만 비운다.
+			LocalDateTime completedAt = NOW.plusDays(11).plusHours(3);
+			Rental rental = completed(completedAt);
+			ReflectionTestUtils.setField(rental, "phoneHiddenAt", null);
+
+			// 보통 공개되는 완료 직후에도 저장된 기한이 없으면 숨긴다.
+			assertThat(rental.isContactVisible(completedAt.plusSeconds(1))).isFalse();
 		}
 
 		@Test
