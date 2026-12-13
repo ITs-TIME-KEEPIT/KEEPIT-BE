@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
+import com.keepit.user.exception.UserErrorCode;
+import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
@@ -48,6 +50,23 @@ class ApiErrorCodesCustomizerTest {
 		assertThat(result.get("400").getDescription()).isEqualTo("AUTH_400_3, AUTH_400_2, IMAGE_400_2, GLOBAL_400_3");
 		assertThat(result.get("401").getContent().get("application/json").getExamples()).containsOnlyKeys("AUTH_401_2");
 		assertThat(result.get("500").getContent().get("application/json").getExamples()).containsOnlyKeys("IMAGE_500_1");
+	}
+
+	@Test
+	void documentsUserCodesAsNotFoundErrorExamples() throws Exception {
+		// 문서 인터페이스의 회원 오류 선언도 공통 404 예시로 만드는지 확인한다.
+		var responses = customizer.customize(new Operation(), handler("withUserErrorCode")).getResponses();
+		assertThat(responses).containsOnlyKeys("404");
+		var mediaType = responses.get("404").getContent().get("application/json");
+		assertThat(mediaType.getSchema().get$ref()).isEqualTo("#/components/schemas/ErrorResponse");
+		assertThat(mediaType.getExamples()).containsOnlyKeys("USER_404_1");
+
+		var value = Json.mapper().valueToTree(mediaType.getExamples().get("USER_404_1").getValue());
+		assertThat(value.path("success").asBoolean()).isFalse();
+		assertThat(value.path("code").asText()).isEqualTo("USER_404_1");
+		assertThat(value.path("httpStatus").asInt()).isEqualTo(404);
+		assertThat(value.path("message").asText()).isEqualTo("회원을 찾을 수 없습니다.");
+		assertThat(value.path("data").isNull()).isTrue();
 	}
 
 	@Test
@@ -117,12 +136,19 @@ class ApiErrorCodesCustomizerTest {
 				details = @ApiErrorCodes.Detail(code = "AUTH_400_2", summary = "닉네임 입력 오류",
 						description = "닉네임을 고쳐 다시 제출한다."))
 		void withErrorCodes();
+
+		// 회원 오류 그룹만 선언해도 조회 오류를 문서화할 수 있다.
+		@ApiErrorCodes(user = UserErrorCode.USER_NOT_FOUND)
+		void withUserErrorCode();
 	}
 
 	private static class TestController implements TestApiDocs {
 
 		@Override
 		public void withErrorCodes() {}
+
+		@Override
+		public void withUserErrorCode() {}
 
 		public void withoutErrorCodes() {}
 
