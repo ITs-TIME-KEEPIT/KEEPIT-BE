@@ -282,16 +282,15 @@ public class Rental extends BaseTimeEntity {
 		return changeStatus(RentalStatus.COMPLETED, ActorType.OWNER, owner, null);
 	}
 
-	/**
-	 * 완료 후 7일의 공개 기간과 숨김 기한을 관리하는 곳에서 연락처 공개 여부도 판단한다.
-	 * 연락처 공개 규칙은 프로필 집계와 독립적으로 관리한다.
-	 */
+	/** 진행 중 거래이거나, 완료 후 숨김 기한({@code phoneHiddenAt}) 전이면 연락처를 공개한다. */
 	public boolean isContactVisible(LocalDateTime now) {
-		return switch (status) {
-			case ACCEPTED, HANDED_OVER, RECEIVED, RETURNED -> true;
-			case COMPLETED -> phoneHiddenAt != null && now.isBefore(phoneHiddenAt);
-			case REQUESTED, REJECTED, EXPIRED, INVALIDATED, CANCELED -> false;
-		};
+		// 진행 중에는 전달과 반납에 필요한 연락처를 공개한다.
+		if (status.isInProgress()) {
+			return true;
+		}
+
+		// 완료한 거래는 저장된 숨김 기한에 도달하기 전까지만 공개한다.
+		return status == RentalStatus.COMPLETED && phoneHiddenAt != null && now.isBefore(phoneHiddenAt);
 	}
 
 	/** 지금 상태에서 다음에 할 일과 그 주체 (TRD-501). */
