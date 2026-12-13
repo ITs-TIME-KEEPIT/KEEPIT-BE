@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
@@ -18,7 +19,9 @@ import org.springframework.web.client.HttpClientErrorException;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.keepit.TestcontainersConfiguration;
+import com.keepit.auth.controller.LogoutController;
 import com.keepit.auth.service.KakaoMemberService;
+import com.keepit.global.exception.GlobalExceptionHandler;
 import com.keepit.global.s3.FileUploader;
 import com.keepit.global.oauth.kakao.KakaoOAuthClient;
 import com.keepit.global.oauth.kakao.dto.KakaoTokenInfo;
@@ -44,9 +47,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.security.web.method.annotation.CurrentSecurityContextArgumentResolver;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.mock.web.MockMultipartFile;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -68,11 +77,14 @@ class KakaoFlowIntegrationTest {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired PlatformTransactionManager transactionManager;
 	@Autowired KakaoMemberService members;
+	@Autowired LogoutController logoutController;
+	@Autowired GlobalExceptionHandler exceptionHandler;
 	@MockitoBean KakaoOAuthClient kakao;
 	@Autowired JsonMapper json;
 	@MockitoBean FileUploader uploader;
 
 	private static final String REFRESH = "/api/v1/auth/kakao/refresh";
+	private static final String LOGOUT = "/api/v1/auth/logout";
 
 	private ResultActions login(long kakaoId) throws Exception {
 		String token = "sdk-token-" + kakaoId;
@@ -83,6 +95,19 @@ class KakaoFlowIntegrationTest {
 	private ResultActions submitToken(String token) throws Exception {
 		return mvc.perform(post("/api/v1/auth/kakao/login")
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+	}
+
+	private JsonNode authenticatedLogin(long kakaoId) throws Exception {
+		// 카카오 로그인 API가 발급한 KEEPIT 토큰을 응답에서 꺼낸다.
+		var response = login(kakaoId).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.status").value("AUTHENTICATED"))
+				.andReturn().getResponse();
+		return json.readTree(response.getContentAsByteArray()).path("data");
+	}
+
+	private ResultActions getClothes(String accessToken) throws Exception {
+		// 액세스 토큰으로 보호된 옷 목록을 조회한다.
+		return mvc.perform(get("/api/v1/clothes").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken));
 	}
 
 	@Test
@@ -222,6 +247,193 @@ class KakaoFlowIntegrationTest {
 		// 회원을 활성 상태로 복구하면 현재 토큰으로 재발급할 수 있다.
 		jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?", user.getId());
 		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, current)).andExpect(status().isOk());
+	}
+
+	@Test
+	void logoutDeletesTheSessionAndInvalidatesItsTokens() throws Exception {
+		// 두 기기에서 카카오 로그인 API를 호출해 같은 세션의 액세스 토큰을 받는다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24690").nickname("로그아웃회원").phone("01012345678").build());
+		String firstAccess = authenticatedLogin(24690).path("accessToken").asString();
+		var secondLogin = authenticatedLogin(24690);
+		String secondAccess = secondLogin.path("accessToken").asString();
+		Long sessionId = tokens.findByUserId(user.getId()).orElseThrow().getId();
+		assertThat(firstAccess).isNotEqualTo(secondAccess);
+		for (String access : List.of(firstAccess, secondAccess)) {
+			assertThat(jwt.readRequestIdentity(access).orElseThrow().sessionId()).isEqualTo(sessionId);
+			getClothes(access).andExpect(status().isOk());
+		}
+
+		// 첫 번째 기기에서 로그아웃하면 성공 응답을 캐시하지 않고 세션 행을 삭제한다.
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + firstAccess))
+				.andExpect(status().isOk())
+				.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+				.andExpect(jsonPath("$.success").value(true))
+				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
+				.andExpect(jsonPath("$.data").doesNotExist());
+		assertThat(tokens.findByUserId(user.getId())).isEmpty();
+
+		// 두 기기의 기존 액세스 토큰과 마지막 리프레시 토큰이 모두 무효화된다.
+		for (String access : List.of(firstAccess, secondAccess)) {
+			getClothes(access).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		}
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + firstAccess))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + secondLogin.path("refreshToken").asString()))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_3"));
+
+		// 세 번째 로그인으로 새 세션을 열어도 이전 액세스 토큰은 계속 거절된다.
+		String newAccess = authenticatedLogin(24690).path("accessToken").asString();
+		assertThat(tokens.findByUserId(user.getId()).orElseThrow().getId()).isNotEqualTo(sessionId);
+		getClothes(newAccess).andExpect(status().isOk());
+		for (String access : List.of(firstAccess, secondAccess)) {
+			getClothes(access).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		}
+	}
+
+	@Test
+	void logoutAlreadyAuthenticatedForAnOldSessionPreservesTheNewSession() throws Exception {
+		// 첫 세션의 액세스 토큰과 행 ID를 확보한 뒤 정상 로그아웃하고 다시 로그인한다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24691").nickname("로그아웃재로그인").phone("01012345678").build());
+		String oldAccess = authenticatedLogin(24691).path("accessToken").asString();
+		Long oldSessionId = jwt.readRequestIdentity(oldAccess).orElseThrow().sessionId();
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + oldAccess)).andExpect(status().isOk());
+		var newLogin = authenticatedLogin(24691);
+		Long newSessionId = tokens.findByUserId(user.getId()).orElseThrow().getId();
+		assertThat(newSessionId).isNotEqualTo(oldSessionId);
+
+		// 첫 세션에서 필터를 통과한 뒤 지연된 요청을 실제 컨트롤러와 서비스에 전달한다.
+		var delayedLogout = standaloneSetup(logoutController).setControllerAdvice(exceptionHandler)
+				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver(), new CurrentSecurityContextArgumentResolver())
+				.build();
+		var authentication = UsernamePasswordAuthenticationToken.authenticated(user.getId(), null,
+				List.of(new SimpleGrantedAuthority("ROLE_USER")));
+		authentication.setDetails(oldSessionId);
+		SecurityContextHolder.getContext().setAuthentication(authentication);
+		try {
+			delayedLogout.perform(post(LOGOUT))
+					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+
+		// 지연 요청이 거절된 뒤에도 새 세션의 행이 남아 있고 두 토큰을 사용할 수 있다.
+		assertThat(tokens.findByUserId(user.getId()).orElseThrow().getId()).isEqualTo(newSessionId);
+		getClothes(newLogin.path("accessToken").asString()).andExpect(status().isOk());
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + newLogin.path("refreshToken").asString()))
+				.andExpect(status().isOk());
+	}
+
+	@Test
+	void logoutRequiresAnAccessToken() throws Exception {
+		// 미등록 회원의 가입 토큰은 로그인 세션을 종료하는 데 쓸 수 없다.
+		String signup = members.login("24692").signupToken();
+		mvc.perform(post(LOGOUT))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + signup))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_403_2"));
+	}
+
+	@Test
+	void logoutRejectsSuspendedMembers() throws Exception {
+		// 유효한 세션을 발급한 뒤 회원을 정지해 필터의 회원 상태 검사를 확인한다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24693").nickname("로그아웃정지").phone("01012345678").build());
+		String access = "Bearer " + members.login("24693").accessToken();
+		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", user.getId());
+
+		// 정지 회원의 요청이 거절되면 세션은 유지된다.
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, access))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_403_1"));
+		assertThat(tokens.findByUserId(user.getId())).isPresent();
+	}
+
+	@Test
+	void logoutChecksRevocationBeforeSuspension() throws Exception {
+		// 폐기한 액세스 토큰과 새 세션의 액세스 토큰을 준비한 뒤 회원을 정지한다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24695").nickname("폐기토큰정지").phone("01012345678").build());
+		String revokedAccess = authenticatedLogin(24695).path("accessToken").asString();
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + revokedAccess)).andExpect(status().isOk());
+		String currentAccess = authenticatedLogin(24695).path("accessToken").asString();
+		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", user.getId());
+
+		// 정지 상태여도 폐기된 세션은 먼저 거절되고, 정지를 해제하면 현재 세션은 계속 동작한다.
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + revokedAccess))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?", user.getId());
+		getClothes(currentAccess).andExpect(status().isOk());
+	}
+
+	@Test
+	void logoutRejectsSignupTokenAfterProfileRegistration() throws Exception {
+		// 가입 토큰과 필수 약관 동의로 프로필 등록을 완료하고 응답에서 액세스 토큰을 받는다.
+		String signup = "Bearer " + members.login("24696").signupToken();
+		var response = mvc.perform(agreedProfileRequest().header(HttpHeaders.AUTHORIZATION, signup)
+				.param("nickname", "등록후로그아웃").param("phone", "01012345678"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("AUTHENTICATED"))
+				.andReturn().getResponse();
+		String access = json.readTree(response.getContentAsByteArray()).path("data").path("accessToken").asString();
+
+		// 남아 있던 가입 토큰은 거절되며 등록을 완료한 세션은 계속 동작한다.
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, signup))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		getClothes(access).andExpect(status().isOk());
+	}
+
+	@Test
+	void logoutRejectsKeepitRefreshToken() throws Exception {
+		// 같은 로그인에서 발급한 액세스 토큰과 리프레시 토큰을 준비한다.
+		users.saveAndFlush(User.builder().kakaoId("24697").nickname("갱신토큰종료").phone("01012345678").build());
+		var login = authenticatedLogin(24697);
+
+		// 리프레시 토큰만으로는 로그아웃할 수 없으며 액세스 토큰은 계속 동작한다.
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + login.path("refreshToken").asString()))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		getClothes(login.path("accessToken").asString()).andExpect(status().isOk());
+	}
+
+	@Test
+	void logoutWaitsForTheMemberRowLock() throws Exception {
+		// 로그아웃할 회원과 세션을 준비한다.
+		User user = users.saveAndFlush(User.builder().kakaoId("24694").nickname("로그아웃잠금").phone("01012345678").build());
+		String access = "Bearer " + members.login("24694").accessToken();
+		var pool = Executors.newFixedThreadPool(2);
+		var locked = new CountDownLatch(1);
+		var release = new CountDownLatch(1);
+		var requestStarted = new CountDownLatch(1);
+		try {
+			// 별도 트랜잭션에서 회원 행을 잠그고 해제 신호를 기다린다.
+			var lockFuture = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+				users.lockById(user.getId()).orElseThrow();
+				locked.countDown();
+				awaitQuietly(release);
+			}));
+			assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+			// 잠금이 유지되는 동안 로그아웃 요청이 끝나지 않는지 확인한다.
+			var logoutFuture = pool.submit(() -> {
+				requestStarted.countDown();
+				return mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, access))
+						.andReturn().getResponse().getStatus();
+			});
+			assertThat(requestStarted.await(10, TimeUnit.SECONDS)).isTrue();
+			assertThatThrownBy(() -> logoutFuture.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+
+			// 회원 행 잠금을 해제한 뒤 로그아웃이 완료되고 세션이 삭제되는지 확인한다.
+			release.countDown();
+			lockFuture.get(30, TimeUnit.SECONDS);
+			assertThat(logoutFuture.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+			assertThat(tokens.findByUserId(user.getId())).isEmpty();
+		} finally {
+			// 검증에 실패해도 잠금과 스레드를 정리한다.
+			release.countDown();
+			pool.shutdownNow();
+		}
+	}
+
+	@Test
+	void springDefaultLogoutPathRequiresAuthentication() throws Exception {
+		// 기본 로그아웃 필터가 처리하던 경로도 인증 규칙을 따른다.
+		mvc.perform(post("/logout"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
 	}
 
 	@Test

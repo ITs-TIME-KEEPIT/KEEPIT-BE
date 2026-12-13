@@ -1,9 +1,14 @@
 package com.keepit.auth.controller.docs;
 
+import static com.keepit.auth.exception.AuthErrorCode.PROFILE_REQUIRED;
+import static com.keepit.auth.exception.AuthErrorCode.SUSPENDED;
+import static com.keepit.global.response.code.ErrorResponseCode.UNAUTHORIZED_REQUEST;
+
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.global.config.SwaggerConfig;
 import com.keepit.global.response.ErrorResponse;
 import com.keepit.global.response.SuccessResponse;
+import com.keepit.global.swagger.ApiErrorCodes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -16,7 +21,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-/** 카카오 로그인 API의 Swagger 설명을 컨트롤러 구현과 분리한다. */
+/** 인증 API의 Swagger 설명을 컨트롤러 구현과 분리한다. */
 public final class AuthApiDocs {
 
 	private AuthApiDocs() {
@@ -123,6 +128,44 @@ public final class AuthApiDocs {
 								""")))
 		})
 		ResponseEntity<SuccessResponse<LoginResult>> refresh(@Parameter(hidden = true) String authorization);
+	}
+
+	@Tag(name = "Auth")
+	public interface Logout {
+
+		@Operation(summary = "KEEPIT 로그아웃",
+				security = @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH), description = """
+				KEEPIT `accessToken`을 `Authorization: Bearer <accessToken>` 헤더에 넣어 요청한다. 요청 본문은 비워 둔다.
+				서버가 요청 토큰의 세션을 삭제하면 같은 세션을 공유하는 모든 기기에서 로그아웃된다.
+				이미 종료된 세션의 로그아웃 요청은 `401 GLOBAL_401`을 반환하며 재로그인으로 열린 새 세션은 유지된다.
+				앱은 요청 결과와 관계없이 저장한 KEEPIT 토큰을 삭제하고 로그인 화면으로 이동한다. 카카오 SDK 로그아웃도 앱에서 처리한다.
+				""")
+		// 로그아웃 성공 응답에는 별도 데이터가 없다.
+		@ApiResponse(responseCode = "200", description = "로그아웃 성공", useReturnTypeSchema = true,
+				content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+						examples = @ExampleObject(name = "SUCCESS_200", summary = "로그아웃 성공", value = """
+						{
+						  "success": true,
+						  "timestamp": "2026-12-10 14:30:00",
+						  "code": "SUCCESS_200",
+						  "httpStatus": 200,
+						  "message": "호출에 성공했습니다.",
+						  "data": null
+						}
+						""")))
+		// 공통 오류 예시에 로그아웃에서 각 응답을 받는 조건과 앱 동작을 설명한다.
+		@ApiErrorCodes(global = {UNAUTHORIZED_REQUEST}, auth = {SUSPENDED, PROFILE_REQUIRED}, details = {
+				@ApiErrorCodes.Detail(code = "GLOBAL_401", summary = "유효한 액세스 토큰 필요",
+						description = "토큰이 없거나 만료·무효이거나 이미 로그아웃한 세션의 토큰인 경우에 반환한다. "
+								+ "이전 세션의 지연된 로그아웃 요청이 재로그인 뒤 처리돼도 새 세션은 유지된다. "
+								+ "앱은 저장한 KEEPIT 토큰을 삭제하고 로그인 화면으로 이동한다."),
+				@ApiErrorCodes.Detail(code = "AUTH_403_1", summary = "정지 회원",
+						description = "유효한 액세스 토큰으로 요청한 정지 회원에게 반환한다."),
+				@ApiErrorCodes.Detail(code = "AUTH_403_2", summary = "프로필 미등록",
+						description = "프로필을 등록하지 않은 회원이 `signupToken`으로 요청하면 반환한다.")
+		})
+		ResponseEntity<SuccessResponse<Void>> logout(@Parameter(hidden = true) Long userId,
+				@Parameter(hidden = true) Long sessionId);
 	}
 
 }
