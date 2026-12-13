@@ -1,5 +1,6 @@
 package com.keepit.rental.controller;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -270,6 +271,59 @@ class RentalControllerTest {
 		mockMvc.perform(get("/api/v1/rentals/1")).andExpect(status().isOk());
 
 		verify(rentalService).getDetail(BORROWER_ID, 1L);
+	}
+
+	@Test
+	void 거래_상세는_상대_정보와_숨김_기한이_null이어도_필드를_포함한다() throws Exception {
+		// 상대 번호와 사진, 숨김 기한이 모두 비어 있는 응답을 준비한다.
+		loginAs(OWNER_ID);
+		when(rentalService.getDetail(OWNER_ID, 1L)).thenReturn(detail());
+
+		// 세 필드가 응답에 존재하고 JSON null로 표현되는지 확인한다.
+		mockMvc.perform(get("/api/v1/rentals/1"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.counterpartPhone").hasJsonPath())
+				.andExpect(jsonPath("$.data.counterpartPhone").value(nullValue()))
+				.andExpect(jsonPath("$.data.counterpartProfileImageUrl").hasJsonPath())
+				.andExpect(jsonPath("$.data.counterpartProfileImageUrl").value(nullValue()))
+				.andExpect(jsonPath("$.data.phoneHiddenAt").hasJsonPath())
+				.andExpect(jsonPath("$.data.phoneHiddenAt").value(nullValue()));
+	}
+
+	@Test
+	void 거래_상세는_상대_번호와_사진_URL과_숨김_기한을_그대로_준다() throws Exception {
+		// 새 필드 세 개가 채워진 완료 거래 응답을 준비한다.
+		RentalDetailResponse completed = new RentalDetailResponse(1L, RentalStatus.COMPLETED,
+				RentalNextAction.NONE, null, ActorType.BORROWER, 10L, "하객룩 원피스", 1L, "주인", 2L, "대여자",
+				"010-1234-5678", "/local-images/profiles/1.jpg",
+				LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 22), TradeMethod.DIRECT,
+				15000, null, LaundryBy.BORROWER, LaundryMethod.DRY_CLEAN, null, null, null, null,
+				LocalDateTime.of(2026, 11, 18, 10, 0), LocalDateTime.of(2026, 11, 20, 10, 0),
+				LocalDateTime.of(2026, 11, 18, 12, 0), LocalDateTime.of(2026, 11, 20, 10, 0),
+				LocalDateTime.of(2026, 11, 20, 11, 0), LocalDateTime.of(2026, 11, 22, 18, 0),
+				LocalDateTime.of(2026, 11, 23, 18, 15, 42), LocalDateTime.of(2026, 11, 30, 18, 15, 42));
+		when(rentalService.getDetail(BORROWER_ID, 1L)).thenReturn(completed);
+
+		// 번호 표기와 URL 원문, 숨김 시각이 응답에 동일하게 담기는지 확인한다.
+		mockMvc.perform(get("/api/v1/rentals/1"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.counterpartPhone").value("010-1234-5678"))
+				.andExpect(jsonPath("$.data.counterpartProfileImageUrl").value("/local-images/profiles/1.jpg"))
+				.andExpect(jsonPath("$.data.phoneHiddenAt").value("2026-11-30T18:15:42"));
+	}
+
+	@Test
+	void 거래_당사자가_아니면_상세_조회에_403을_반환한다() throws Exception {
+		// 제3자로 로그인하고 서비스에서 거래 접근 거부 예외를 반환하도록 설정한다.
+		long thirdPartyId = 303L;
+		loginAs(thirdPartyId);
+		when(rentalService.getDetail(thirdPartyId, 1L))
+				.thenThrow(new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED));
+
+		// 컨트롤러가 거래 권한 오류를 HTTP 403과 정해진 코드로 반환하는지 확인한다.
+		mockMvc.perform(get("/api/v1/rentals/1"))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("RENTAL_403_1"));
 	}
 
 	@Test

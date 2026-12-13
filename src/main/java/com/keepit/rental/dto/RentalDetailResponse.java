@@ -14,7 +14,8 @@ import java.time.LocalDateTime;
 
 /**
  * 거래 상세 (TRD-501). 현재 상태와 다음에 할 일, 단계별 시각을 함께 준다.
- * 휴대폰 번호 공개(수락~완료 7일)는 프로필 데이터가 준비된 뒤 추가한다.
+ * 거래 상대 전화번호는 수락부터 반납까지, 완료 후에는 저장된 숨김 시각 전에 공개한다.
+ * 상대가 탈퇴했거나 번호가 비어 있으면 전화번호는 null이다. 프로필 사진은 번호 공개 여부와 별개로 제공한다.
  *
  * @param nextAction   다음에 해야 할 일. 끝난 거래는 NONE
  * @param nextActionBy 그 일을 할 사람. NONE이면 null
@@ -43,9 +44,14 @@ public record RentalDetailResponse(
 		Long borrowerId,
 		@Schema(description = "대여자 닉네임", example = "대여자")
 		String borrowerNickname,
-		@Schema(description = "공개 조건을 충족한 거래 상대 전화번호", example = "01012345678")
+		@Schema(description = "거래 상대 전화번호(저장된 문자열 그대로). "
+				+ "수락~반납(ACCEPTED·HANDED_OVER·RECEIVED·RETURNED)에는 공개한다. "
+				+ "완료된 거래는 phoneHiddenAt이 있고 그 시각 전일 때만 공개한다. "
+				+ "공개 조건에 해당하지 않거나 상대가 탈퇴했거나 번호가 비어 있으면 null이다.",
+				example = "01012345678")
 		String counterpartPhone,
-		@Schema(description = "거래 상대 프로필 사진 URL", example = "/local-images/profiles/1.jpg")
+		@Schema(description = "거래 상대 프로필 사진 URL. 번호 공개와 상관없이 제공하며 사진 키가 없거나 비어 있으면 null이다.",
+				example = "/local-images/profiles/1.jpg")
 		String counterpartProfileImageUrl,
 		@Schema(description = "받는 날", example = "2026-11-20")
 		LocalDate startDate,
@@ -83,7 +89,8 @@ public record RentalDetailResponse(
 		LocalDateTime returnedAt,
 		@Schema(description = "거래 완료 일시")
 		LocalDateTime completedAt,
-		@Schema(description = "완료한 거래의 전화번호 숨김 일시", example = "2026-11-30T18:00:00")
+		@Schema(description = "번호가 다시 숨겨지는 시각(완료 시각 + 7일). 완료된 거래의 저장값을 기한이 지나도 그대로 제공한다. "
+				+ "미완료이거나 저장값이 없으면 null이다.", example = "2026-11-30T18:00:00")
 		LocalDateTime phoneHiddenAt
 ) {
 
