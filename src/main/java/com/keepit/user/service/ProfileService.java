@@ -3,16 +3,24 @@ package com.keepit.user.service;
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.auth.service.LoginTokenService;
+import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.global.exception.BaseException;
 import com.keepit.global.security.AuthorizationHeaders;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.rental.entity.RentalStatus;
+import com.keepit.user.dto.MyProfileResponse;
 import com.keepit.user.dto.NicknameAvailabilityResponse;
+import com.keepit.user.dto.UserProfileResponse;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
+import com.keepit.user.exception.UserErrorCode;
+import com.keepit.user.repository.ProfileQueryRepository;
+import com.keepit.user.repository.RentalActivitySummary;
 import com.keepit.user.repository.UserRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
@@ -22,20 +30,26 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+/** 회원 프로필 등록과 조회를 담당한다. */
 @Service
 @RequiredArgsConstructor
-public class ProfileRegistrationService {
+public class ProfileService {
 
 	// 닉네임은 완성형 한글과 영문 대소문자, 숫자 0~9로 이루어진 2~10자만 허용한다.
 	private static final Pattern NICKNAME = Pattern.compile("[가-힣A-Za-z0-9]{2,10}");
 	private static final Pattern PHONE = Pattern.compile("[0-9]{1,20}");
 
-	private final JwtTokenProvider jwt;
-	private final UserRepository users;
-	private final LoginTokenService tokens;
-	private final ImageFileStorage storage;
+	// 프로필 조회는 대여가 수락된 시점부터 반납 확인 전까지를 진행 중으로 집계한다.
+	private static final Set<RentalStatus> IN_PROGRESS = Set.of(
+			RentalStatus.ACCEPTED, RentalStatus.HANDED_OVER, RentalStatus.RECEIVED, RentalStatus.RETURNED);
+
+	private final JwtTokenProvider jwtTokenProvider;
+	private final UserRepository userRepository;
+	private final LoginTokenService loginTokenService;
+	private final ImageFileStorage imageFileStorage;
 	// 애플리케이션이 사용하는 서버 시계로 동의 시각을 기록한다.
 	private final Clock clock;
+	private final ProfileQueryRepository profileQueryRepository;
 
 	@Transactional(readOnly = true)
 	public NicknameAvailabilityResponse checkNicknameAvailability(String nickname) {
@@ -43,7 +57,7 @@ public class ProfileRegistrationService {
 		String cleanNickname = normalizeNickname(nickname);
 
 		// 탈퇴·정지 회원의 닉네임도 계속 점유되므로 모든 회원을 대상으로 조회한다.
-		return new NicknameAvailabilityResponse(users.nicknameExists(cleanNickname) == 0);
+		return new NicknameAvailabilityResponse(userRepository.nicknameExists(cleanNickname) == 0);
 	}
 
 	@Transactional
@@ -55,7 +69,7 @@ public class ProfileRegistrationService {
 			throw new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN);
 		}
 		// identity : long memberId, String registration
-		var identity = jwt.readSignupIdentity(signupToken)
+		var identity = jwtTokenProvider.readSignupIdentity(signupToken)
 				.orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
 		// 전화번호를 검사하기 전에 저장할 닉네임을 검증한다.
 		String cleanNickname = normalizeNickname(nickname);
@@ -64,7 +78,7 @@ public class ProfileRegistrationService {
 		}
 
 		// 동시에 제출한 요청이나 발급 이후 정지·탈퇴된 계정을 다시 검사한다.
-		User user = users.lockById(identity.memberId()).orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
+		User user = userRepository.lockById(identity.memberId()).orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
 		if (user.getStatus() == UserStatus.SUSPENDED) {
 			throw new BaseException(AuthErrorCode.SUSPENDED);
 		}
@@ -82,17 +96,17 @@ public class ProfileRegistrationService {
 
 		// 사진은 선택이며, 프로필 갱신과 토큰 해시 저장을 함께 커밋한다.
 		boolean hasImage = image != null && (!image.isEmpty() || StringUtils.hasLength(image.getOriginalFilename()));
-		String key = hasImage ? storage.store(image, "profiles") : null;
+		String key = hasImage ? imageFileStorage.store(image, "profiles") : null;
 		if (user.getStatus() == UserStatus.DELETED) {
 			// 재가입 전 기기에서 보관한 토큰은 이전 로그인 행을 가리키도록 한다.
-			tokens.endPreviousSession(user.getId());
+			loginTokenService.endPreviousSession(user.getId());
 		}
 		// 두 동의에 같은 서버 시각을 사용하고 프로필과 함께 저장한다.
 		LocalDateTime agreedAt = LocalDateTime.now(clock);
 		user.completeProfile(cleanNickname, phone, key);
 		user.recordRequiredAgreements(agreedAt);
 		try {
-			users.flush();
+			userRepository.flush();
 		} catch (DataIntegrityViolationException exception) {
 			if (exception.getCause() instanceof ConstraintViolationException violation) {
 				String constraint = violation.getConstraintName();
@@ -102,7 +116,7 @@ public class ProfileRegistrationService {
 			}
 			throw exception;
 		}
-		return LoginResult.authenticated(user.getId(), tokens.issue(user));
+		return LoginResult.authenticated(user.getId(), loginTokenService.issue(user));
 	}
 
 	private static String normalizeNickname(String nickname) {
@@ -127,6 +141,52 @@ public class ProfileRegistrationService {
 			throw new BaseException(AuthErrorCode.INVALID_NICKNAME);
 		}
 		return cleanNickname;
+	}
+
+	@Transactional(readOnly = true)
+	public MyProfileResponse getMyProfile(Long userId) {
+		// 회원 조회가 허용된 뒤에만 옷과 거래를 집계한다.
+		User user = findVisibleUser(userId);
+		ActivitySummary activity = countActivity(user.getId());
+
+		// 본인 응답에는 저장된 전화번호를 그대로 담는다.
+		return new MyProfileResponse(user.getId(), user.getNickname(), profileImageUrl(user),
+				RegionResponse.from(user.getRegion()), user.getPhone(), activity.clothesCount(),
+				activity.inProgressRentalCount(), activity.completedRentalCount());
+	}
+
+	@Transactional(readOnly = true)
+	public UserProfileResponse getUserProfile(Long userId) {
+		// 조회 가능 여부를 확인한 뒤 경로로 지정한 회원의 활동을 집계한다.
+		User user = findVisibleUser(userId);
+		ActivitySummary activity = countActivity(user.getId());
+
+		// 공개 프로필의 가입 시각에는 이미 조회한 회원의 생성 시각을 담는다.
+		return new UserProfileResponse(user.getId(), user.getNickname(), profileImageUrl(user),
+				RegionResponse.from(user.getRegion()), user.getCreatedAt(), activity.clothesCount(),
+				activity.inProgressRentalCount(), activity.completedRentalCount());
+	}
+
+	private ActivitySummary countActivity(Long userId) {
+		// 두 프로필에 같은 기준을 적용해 조회 대상 회원의 옷과 대여 거래를 센다.
+		long clothesCount = profileQueryRepository.countClothes(userId);
+		RentalActivitySummary rentalActivity = profileQueryRepository.countRentalActivity(userId, IN_PROGRESS, RentalStatus.COMPLETED);
+		return new ActivitySummary(clothesCount, rentalActivity.inProgressCount(), rentalActivity.completedCount());
+	}
+
+	private record ActivitySummary(long clothesCount, long inProgressRentalCount, long completedRentalCount) {}
+
+	private User findVisibleUser(Long userId) {
+		// 활성 상태와 기존 프로필 완료 기준을 적용하고 조회할 수 없는 이유는 같은 오류로 응답한다.
+		return profileQueryRepository.findUserWithRegion(userId)
+				.filter(user -> user.getStatus() == UserStatus.ACTIVE && user.isProfileComplete())
+				.orElseThrow(() -> new BaseException(UserErrorCode.USER_NOT_FOUND));
+	}
+
+	private String profileImageUrl(User user) {
+		// 저장된 사진 키가 있을 때만 응답에 사용할 URL을 만든다.
+		String key = user.getProfileImageKey();
+		return StringUtils.hasText(key) ? imageFileStorage.getUrl(key) : null;
 	}
 
 }

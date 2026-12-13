@@ -44,6 +44,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class RentalAcceptConcurrencyTest {
 
+	private static final String TEST_SIDO = "테스트";
+	private static final String TEST_SIGUNGU = "테스트구";
+
 	@Autowired
 	private RentalService rentalService;
 	@Autowired
@@ -60,8 +63,10 @@ class RentalAcceptConcurrencyTest {
 		jdbcTemplate.update("delete from rental_status_logs");
 		jdbcTemplate.update("delete from rentals");
 		jdbcTemplate.update("delete from clothes");
-		jdbcTemplate.update("delete from regions");
 		jdbcTemplate.update("delete from users");
+
+		// 회원을 먼저 정리한 뒤 이 테스트가 만든 지역만 삭제해 V3 시드를 보존한다.
+		jdbcTemplate.update("delete from regions where sido = ? and sigungu = ?", TEST_SIDO, TEST_SIGUNGU);
 	}
 
 	@Test
@@ -70,7 +75,7 @@ class RentalAcceptConcurrencyTest {
 			User owner = User.builder().kakaoId("k-owner").nickname("주인").build();
 			User first = User.builder().kakaoId("k-first").nickname("대여자1").build();
 			User second = User.builder().kakaoId("k-second").nickname("대여자2").build();
-			Region region = Region.builder().sido("테스트").sigungu("테스트구").open(true).build();
+			Region region = Region.builder().sido(TEST_SIDO).sigungu(TEST_SIGUNGU).open(true).build();
 			em.persist(owner);
 			em.persist(first);
 			em.persist(second);

@@ -3,6 +3,7 @@ package com.keepit.global.swagger;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
+import com.keepit.user.exception.UserErrorCode;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -21,6 +22,9 @@ public @interface ApiErrorCodes {
 	ImageErrorCode[] image() default {};
 
 	ErrorResponseCode[] global() default {};
+
+	// 회원 조회 오류를 문서에 포함할 API에서만 선언한다.
+	UserErrorCode[] user() default {};
 
 	// 같은 오류 코드라도 API마다 발생 상황과 앱의 다음 동작을 다르게 안내할 수 있다.
 	Detail[] details() default {};

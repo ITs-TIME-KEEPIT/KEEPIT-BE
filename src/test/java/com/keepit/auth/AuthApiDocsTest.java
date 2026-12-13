@@ -13,8 +13,8 @@ import com.keepit.global.config.SwaggerConfig;
 import com.keepit.global.response.code.BaseResponseCode;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
-import com.keepit.user.controller.ProfileRegistrationController;
-import com.keepit.user.service.ProfileRegistrationService;
+import com.keepit.user.controller.ProfileController;
+import com.keepit.user.service.ProfileService;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest({KakaoLoginController.class, ProfileRegistrationController.class})
+@WebMvcTest({KakaoLoginController.class, ProfileController.class})
 @AutoConfigureMockMvc(addFilters = false)
 @Import({SwaggerConfig.class, SpringDocConfiguration.class, SpringDocConfigProperties.class,
 		SpringDocWebMvcConfiguration.class})
@@ -45,7 +45,31 @@ class AuthApiDocsTest {
 
 	@MockitoBean KakaoLoginService login;
 	@MockitoBean LoginTokenService loginTokens;
-	@MockitoBean ProfileRegistrationService registration;
+	@MockitoBean ProfileService profileService;
+
+	@Test
+	void publicOperationsKeepTheirOwnAuthenticationExamples() throws Exception {
+		// 공개·등록 경로는 일반 액세스 토큰 검사에서 발생하는 공통 오류를 추가하지 않는다.
+		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray();
+		JsonNode paths = json.readTree(response).path("paths");
+		Map<String, String> publicOperations = Map.of(
+				"/api/v1/auth/kakao/login", "post",
+				"/api/v1/auth/kakao/refresh", "post",
+				"/api/v1/users/profile", "post",
+				"/api/v1/users/nickname/availability", "get");
+		publicOperations.forEach((path, method) -> {
+			JsonNode responses = paths.path(path).path(method).path("responses");
+			assertThat(responses.path("200").isObject()).as("%s %s", method, path).isTrue();
+			assertThat(responses.at("/401/content/application~1json/examples/GLOBAL_401").isMissingNode()).isTrue();
+			assertThat(responses.at("/403/content/application~1json/examples/AUTH_403_2").isMissingNode()).isTrue();
+		});
+		// 정지 회원이 403을 받는 재발급·등록과 달리 로그인·닉네임 확인에는 정지 예시도 없다.
+		assertThat(paths.path("/api/v1/auth/kakao/login")
+				.at("/post/responses/403/content/application~1json/examples/AUTH_403_1").isMissingNode()).isTrue();
+		assertThat(paths.path("/api/v1/users/nickname/availability")
+				.at("/get/responses/403/content/application~1json/examples/AUTH_403_1").isMissingNode()).isTrue();
+	}
 
 	@Test
 	void swaggerSeparatesKakaoLoginFromUserProfileRegistration() throws Exception {

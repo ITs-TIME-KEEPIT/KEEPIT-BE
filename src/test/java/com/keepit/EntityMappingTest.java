@@ -167,6 +167,28 @@ class EntityMappingTest {
 	}
 
 	@Test
+	@DisplayName("새 회원의 기본 지역은 서울 마포구이며 프로필을 수정해도 유지된다")
+	void userKeepsTheDefaultRegionAfterProfileUpdate() {
+		// 지역을 지정하지 않고 저장한 뒤 다시 조회해 DB 기본값이 지역 엔티티로 매핑되는지 확인한다.
+		Long userId = em.persistAndFlush(User.builder().kakaoId("default-region").build()).getId();
+		em.clear();
+		User user = em.find(User.class, userId);
+		Region region = user.getRegion();
+		assertThat(region).isNotNull();
+		assertThat(region.getId()).isEqualTo(14);
+		assertThat(region.getSido()).isEqualTo("서울");
+		assertThat(region.getSigungu()).isEqualTo("마포구");
+
+		// 프로필 변경이 DB에 반영된 뒤에도 같은 지역이 연결되어 있는지 확인한다.
+		user.completeProfile("마포회원", "01012345678", null);
+		em.flush();
+		em.clear();
+		User updatedUser = em.find(User.class, userId);
+		assertThat(updatedUser.getNickname()).isEqualTo("마포회원");
+		assertThat(updatedUser.getRegion().getId()).isEqualTo(14);
+	}
+
+	@Test
 	void userAgreementColumnsAreNullableDatetimeWithMicrosecondPrecision() {
 		// Flyway가 두 동의 컬럼을 마이크로초 정밀도의 nullable DATETIME으로 만들었는지 확인한다.
 		var columns = jdbc.query("""

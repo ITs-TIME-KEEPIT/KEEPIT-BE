@@ -35,6 +35,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -232,6 +233,28 @@ class KakaoFlowIntegrationTest {
 		login(24101).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PROFILE_REQUIRED"));
 		assertThat(users.findByKakaoId("24101").orElseThrow().getId()).isEqualTo(id);
 		assertThat(tokens.findByUserId(id)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("카카오 첫 로그인으로 생성된 회원은 다시 로그인해도 기본 지역을 유지한다")
+	void firstAndSecondKakaoLoginKeepTheDefaultRegion() throws Exception {
+		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+		// 첫 로그인으로 저장된 회원의 기본 지역을 트랜잭션 안에서 조회한다.
+		login(24154).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PROFILE_REQUIRED"));
+		Long userId = transaction.execute(status -> {
+			User user = users.findByKakaoId("24154").orElseThrow();
+			assertThat(user.getRegion().getId()).isEqualTo(14);
+			return user.getId();
+		});
+
+		// 같은 카카오 계정으로 다시 로그인하면 회원과 기본 지역이 모두 유지된다.
+		login(24154).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PROFILE_REQUIRED"));
+		transaction.executeWithoutResult(status -> {
+			User user = users.findByKakaoId("24154").orElseThrow();
+			assertThat(user.getId()).isEqualTo(userId);
+			assertThat(user.getRegion().getId()).isEqualTo(14);
+		});
 	}
 
 	@Test
