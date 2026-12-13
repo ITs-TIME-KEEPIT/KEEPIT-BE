@@ -1,13 +1,17 @@
 package com.keepit.user.entity;
 
 import com.keepit.global.entity.BaseTimeEntity;
+import com.keepit.region.entity.Region;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 import lombok.AccessLevel;
@@ -41,6 +45,12 @@ public class User extends BaseTimeEntity {
 
 	@Column(length = 20)
 	private String phone;
+
+	// DB가 기본 지역을 채우는 읽기 전용 연관관계다. 새로 저장한 객체는 다시 조회할 때까지 region이 null이다.
+	// 지역 수정 기능을 추가할 때 insertable = false와 updatable = false를 제거한다.
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "region_id", nullable = false, insertable = false, updatable = false)
+	private Region region;
 
 	// 등록 요청에서 확인한 두 필수 동의의 서버 시각을 저장한다.
 	@Column(name = "terms_agreed_at")
