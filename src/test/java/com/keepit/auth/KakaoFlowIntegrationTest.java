@@ -709,13 +709,20 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
+	void registrationAcceptsNicknamesDifferingOnlyByCase() throws Exception {
+		// 서로 다른 두 회원이 대소문자만 다른 닉네임으로 각각 등록한다.
+		register(members.login("24144").signupToken(), "Kiwi").andExpect(status().isOk());
+		register(members.login("24145").signupToken(), "kiwi").andExpect(status().isOk());
+	}
+
+	@Test
 	void withdrawnMemberReservesNicknameUntilChoosingAnotherOne() throws Exception {
 		User previous = users.saveAndFlush(User.builder().kakaoId("24142").nickname("  Olive ").phone("01000000000").build());
 		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", previous.getId());
 		String pending = members.login("24143").signupToken();
-		register(pending, "olive").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_2"));
+		register(pending, "Olive").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_2"));
 		register(members.login("24142").signupToken(), "Lemon").andExpect(status().isOk());
-		register(pending, "olive").andExpect(status().isOk());
+		register(pending, "Olive").andExpect(status().isOk());
 	}
 
 	private ResultActions register(String token, String nickname) throws Exception {

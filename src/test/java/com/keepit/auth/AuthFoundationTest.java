@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 @DataJpaTest
@@ -30,6 +31,7 @@ class AuthFoundationTest {
 
 	@Autowired UserRepository users;
 	@Autowired RefreshTokenRepository refreshTokens;
+	@Autowired JdbcTemplate jdbc;
 	final JwtTokenProvider jwt = new JwtTokenProvider(new JwtProperties("test-secret-key-must-be-at-least-32-bytes-long!!", 60000, 120000));
 
 	@Test
@@ -43,6 +45,23 @@ class AuthFoundationTest {
 		assertThat(jwt.isAccessToken(token)).isFalse();
 		assertThat(jwt.isRefreshToken(token)).isFalse();
 		assertThat(refreshTokens.findByUserId(user.getId())).isEmpty();
+	}
+
+	@Test
+	void nicknameLookupMatchesTrimmedCaseAndIncludesInactiveMembers() {
+		// 저장된 닉네임의 양끝 공백을 제거하고 대소문자와 전체 문자열이 일치하는지 확인한다.
+		users.saveAndFlush(User.builder().kakaoId("nickname-active").nickname("  Mint  ").build());
+		assertThat(users.nicknameExists("Mint")).isOne();
+		assertThat(users.nicknameExists("mint")).isZero();
+		assertThat(users.nicknameExists("Min")).isZero();
+
+		// 탈퇴하거나 정지된 회원의 닉네임도 계속 사용 중으로 조회된다.
+		User deleted = users.saveAndFlush(User.builder().kakaoId("nickname-deleted").nickname("Olive").build());
+		User suspended = users.saveAndFlush(User.builder().kakaoId("nickname-suspended").nickname("Kiwi").build());
+		jdbc.update("UPDATE users SET status = 'DELETED' WHERE id = ?", deleted.getId());
+		jdbc.update("UPDATE users SET status = 'SUSPENDED' WHERE id = ?", suspended.getId());
+		assertThat(users.nicknameExists("Olive")).isOne();
+		assertThat(users.nicknameExists("Kiwi")).isOne();
 	}
 
 	@Test
