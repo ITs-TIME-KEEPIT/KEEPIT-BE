@@ -13,17 +13,19 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 @RestController
+@RequestMapping("/api/v1/users")
 @RequiredArgsConstructor
 public class ProfileRegistrationController implements UserProfileApiDocs {
 
 	private final ProfileRegistrationService registration;
 
-	@GetMapping("/api/v1/users/nickname/availability")
+	@GetMapping("/nickname/availability")
 	@Override
 	public ResponseEntity<SuccessResponse<NicknameAvailabilityResponse>> checkNicknameAvailability(
 			@RequestParam("nickname") String nickname) {
@@ -32,7 +34,7 @@ public class ProfileRegistrationController implements UserProfileApiDocs {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok(result));
 	}
 
-	@PostMapping(value = "/api/v1/users/profile", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@PostMapping(value = "/profile", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	@Override
 	public ResponseEntity<SuccessResponse<LoginResult>> register(
 			@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
