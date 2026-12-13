@@ -113,6 +113,49 @@ class AuthApiDocsTest {
 	}
 
 	@Test
+	void nicknameAvailabilityDocumentsPublicQueryAndErrors() throws Exception {
+		// 생성된 OpenAPI에서 닉네임 확인이 전역 인증 요구사항을 상속하지 않는지 확인한다.
+		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray();
+		var document = json.readTree(response);
+		var operation = document.path("paths").path("/api/v1/users/nickname/availability").path("get");
+		var security = operation.path("security");
+		assertThat(security.isArray()).as("공개 API의 security 배열").isTrue();
+		assertThat(security).isEmpty();
+		assertThat(operation.path("description").asString()).contains("인증이 필요 없는", "Authorization");
+
+		// 닉네임을 필수 문자열 쿼리 파라미터로 보내도록 안내하는지 확인한다.
+		assertThat(operation.path("parameters")).anySatisfy(parameter -> {
+			assertThat(parameter.path("name").asString()).isEqualTo("nickname");
+			assertThat(parameter.path("in").asString()).isEqualTo("query");
+			assertThat(parameter.path("required").asBoolean()).isTrue();
+			assertThat(parameter.path("schema").path("type").asString()).isEqualTo("string");
+		});
+
+		// 성공 예시와 응답 스키마 모두 사용 가능 여부를 불리언으로 표시하는지 확인한다.
+		var responses = operation.path("responses");
+		var mediaType = responses.path("200").at("/content/application~1json");
+		var available = mediaType.at("/examples/AVAILABLE/value/data/available");
+		var taken = mediaType.at("/examples/TAKEN/value/data/available");
+		assertThat(available.isBoolean()).isTrue();
+		assertThat(available.asBoolean()).isTrue();
+		assertThat(taken.isBoolean()).isTrue();
+		assertThat(taken.asBoolean()).isFalse();
+		String responseRef = mediaType.at("/schema/$ref").asString();
+		assertThat(responseRef).startsWith("#/components/schemas/");
+		var dataSchema = document.at(responseRef.substring(1)).at("/properties/data");
+		String dataRef = dataSchema.path("$ref").asString();
+		assertThat(dataRef).startsWith("#/components/schemas/");
+		assertThat(document.at(dataRef.substring(1)).at("/properties/available/type").asString())
+				.isEqualTo("boolean");
+
+		// 앱이 닉네임 누락과 잘못된 입력을 구분할 수 있도록 오류 예시를 확인한다.
+		assertErrorExamples(responses.path("400"), Map.of(
+				"AUTH_400_2", AuthErrorCode.INVALID_NICKNAME,
+				"GLOBAL_400_3", ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER));
+	}
+
+	@Test
 	void profileRegistrationDocumentsRequiredAgreementsAndErrorExamples() throws Exception {
 		// 생성된 OpenAPI 응답에서 인라인 스키마와 컴포넌트 참조를 모두 읽을 수 있게 한다.
 		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
@@ -137,6 +180,9 @@ class AuthApiDocsTest {
 		}
 		assertThat(properties.path("profileImage").path("format").asString()).isEqualTo("binary");
 
+		// 등록 폼에서도 허용하는 한글 범위와 길이, 대소문자 기준을 안내하는지 확인한다.
+		assertThat(properties.at("/nickname/description").asString()).contains("가", "힣", "2~10", "대소문자");
+
 		// 폼 필드가 쿼리에도 노출되면 클라이언트가 잘못된 위치에 값을 보낼 수 있다.
 		var fields = Set.of("nickname", "phone", "termsAgreed", "privacyAgreed", "profileImage");
 		assertThat(operation.path("parameters")).noneMatch(parameter ->
@@ -157,6 +203,9 @@ class AuthApiDocsTest {
 		assertErrorExamples(responses.path("409"), Map.of(
 				"AUTH_409_1", AuthErrorCode.PROFILE_COMPLETED,
 				"AUTH_409_2", AuthErrorCode.NICKNAME_TAKEN));
+		// 중복 예시에는 현재 대소문자 기준을 안내한다.
+		assertThat(responses.path("409").at("/content/application~1json/examples/AUTH_409_2/description").asString())
+				.contains("대소문자").doesNotContain("악센트");
 		assertErrorExamples(responses.path("500"), Map.of("IMAGE_500_1", ImageErrorCode.IMAGE_UPLOAD_FAILED));
 	}
 

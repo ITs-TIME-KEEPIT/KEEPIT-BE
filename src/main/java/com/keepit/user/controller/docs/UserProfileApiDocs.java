@@ -25,6 +25,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -33,13 +34,65 @@ import org.springframework.web.multipart.MultipartFile;
 @Tag(name = "Users", description = "회원 프로필")
 public interface UserProfileApiDocs {
 
+	// 공개 조회에는 전역 인증 요구사항을 적용하지 않고 등록 전 확인 절차를 안내한다.
+	@SecurityRequirements()
+	@Operation(summary = "닉네임 중복 확인", description = """
+			인증이 필요 없는 공개 API다. `Authorization` 헤더 없이 호출한다. `signupToken`이나 `accessToken`을 보내도 검사하지 않는다.
+
+			프로필 등록 전 닉네임 중복 확인 버튼을 눌렀을 때 사용한다. 닉네임은 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 대소문자를 구분하며, 탈퇴·정지 회원의 닉네임도 사용 중으로 처리한다.
+
+			중복 확인은 닉네임을 예약하지 않는다. 확인한 뒤 다른 회원이 먼저 등록하면 프로필 등록 시 `409 AUTH_409_2`가 반환될 수 있다. 응답은 캐시하지 않는다(`Cache-Control: no-store`).
+			""")
+	// 파라미터가 빠진 경우와 닉네임 형식이 잘못된 경우를 오류 예시로 구분한다.
+	@ApiErrorCodes(
+			auth = {INVALID_NICKNAME},
+			global = {INVALID_HTTP_MESSAGE_PARAMETER},
+			details = {
+					@ApiErrorCodes.Detail(code = "AUTH_400_2", summary = "닉네임 입력 오류",
+							description = "닉네임이 빈 값이나 공백뿐이거나, 양끝 ASCII 공백을 제거한 뒤 허용하지 않는 문자가 남거나 "
+									+ "길이가 2~10자를 벗어난 경우다. DB를 조회하지 않는다. 입력을 고쳐 다시 확인한다."),
+					@ApiErrorCodes.Detail(code = "GLOBAL_400_3", summary = "닉네임 파라미터 누락",
+							description = "`nickname` 쿼리 파라미터 자체가 없는 경우다. `nickname`을 포함해 다시 요청한다.")
+			})
+	// 조회에 성공했을 때 사용 가능 여부를 두 가지 응답 예시로 보여 준다.
+	@ApiResponses({
+			@ApiResponse(responseCode = "200", description = "닉네임 조회 성공. `available`이 `true`이면 사용 가능하고 `false`이면 이미 사용 중이다.",
+					content = @Content(mediaType = APPLICATION_JSON_VALUE,
+							schema = @Schema(ref = "#/components/schemas/SuccessResponseNicknameAvailabilityResponse"),
+							examples = {
+									@ExampleObject(name = "AVAILABLE", summary = "사용 가능한 닉네임", value = """
+											{
+											  "success": true,
+											  "timestamp": "2026-12-10 14:30:00",
+											  "code": "SUCCESS_200",
+											  "httpStatus": 200,
+											  "message": "호출에 성공했습니다.",
+											  "data": {"available": true}
+											}
+											"""),
+									@ExampleObject(name = "TAKEN", summary = "이미 사용 중인 닉네임", value = """
+											{
+											  "success": true,
+											  "timestamp": "2026-12-10 14:30:00",
+											  "code": "SUCCESS_200",
+											  "httpStatus": 200,
+											  "message": "호출에 성공했습니다.",
+											  "data": {"available": false}
+											}
+											""")
+							})),
+			@ApiResponse(responseCode = "400", description = "닉네임 파라미터가 누락됐거나 입력 형식이 잘못됐다. 입력을 고쳐 다시 확인한다.")
+	})
 	ResponseEntity<SuccessResponse<NicknameAvailabilityResponse>> checkNicknameAvailability(
-			@Parameter(description = "사용 가능 여부를 확인할 닉네임") String nickname);
+			@Parameter(name = "nickname", in = ParameterIn.QUERY, required = true, example = "옷장정리",
+					description = "사용 가능 여부를 확인할 닉네임. 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자만 허용하며 대소문자를 구분한다.")
+			String nickname);
 
 	// multipart 요청에서 클라이언트가 보내야 하는 필드와 선택 사진을 문서화한다.
 	@Schema(name = "ProfileRegistrationForm", requiredProperties = {"nickname", "phone", "termsAgreed", "privacyAgreed"})
 	record ProfileRegistrationForm(
-			@Schema(description = "닉네임 (필수). 유니코드 문자·결합문자·숫자, 공백, 점·밑줄·하이픈·가운뎃점·아포스트로피 허용. 앞뒤 공백 제거 후 유니코드 코드 포인트 기준 2~10자. 다른 회원과 중복 불가")
+			@Schema(description = "닉네임 (필수). 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자만 허용하며, 남은 공백과 특수문자는 사용할 수 없다. "
+					+ "대소문자만 다르면 다른 닉네임이다. 다른 회원과 같은 닉네임은 사용할 수 없다.")
 			String nickname,
 			@Schema(description = "전화번호 (필수). 공백·하이픈 없이 ASCII 숫자 1~20자리")
 			String phone,
@@ -67,8 +120,8 @@ public interface UserProfileApiDocs {
 			global = {INVALID_HTTP_MESSAGE_PARAMETER},
 			details = {
 					@ApiErrorCodes.Detail(code = "AUTH_400_2", summary = "닉네임 입력 오류",
-							description = "닉네임에 빈 문자열이나 공백만 보냈거나 태그·제어 문자 등 허용되지 않는 문자가 들어간 경우다. "
-									+ "앞뒤 공백을 뺀 길이가 유니코드 코드 포인트 기준 2~10자를 벗어난 경우에도 반환된다. 닉네임을 고쳐 다시 제출한다."),
+							description = "닉네임이 빈 값이나 공백뿐이거나, 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 이외의 문자가 남거나 "
+									+ "길이가 2~10자를 벗어난 경우다. 닉네임을 고쳐 다시 제출한다."),
 					@ApiErrorCodes.Detail(code = "AUTH_400_3", summary = "전화번호 입력 오류",
 							description = "전화번호에 빈 문자열을 보냈거나 하이픈·공백·+·전각 숫자 등 ASCII 숫자(0~9) 이외의 문자가 들어간 경우다. "
 									+ "21자리 이상인 경우에도 반환된다. 전화번호를 ASCII 숫자 1~20자리로 고쳐 다시 제출한다."),
@@ -96,8 +149,8 @@ public interface UserProfileApiDocs {
 							description = "등록 토큰의 서명·만료·용도 검사와 닉네임·전화번호 검사를 통과했을 때 활성 회원의 프로필이 이미 완료된 경우다. "
 									+ "같은 등록 토큰으로 중복 제출했을 때도 반환된다. 카카오 로그인으로 `AUTHENTICATED` 응답을 받는다."),
 					@ApiErrorCodes.Detail(code = "AUTH_409_2", summary = "닉네임 중복",
-							description = "앞뒤 공백을 뺀 닉네임이 다른 회원의 닉네임과 중복된 경우다. 탈퇴 회원도 중복 검사에 포함되며 "
-									+ "DB에서 대소문자나 악센트만 다른 값은 같은 닉네임으로 처리한다. 다른 닉네임으로 다시 제출한다."),
+							description = "양끝 ASCII 공백을 뺀 닉네임이 다른 회원의 닉네임과 대소문자까지 같은 경우다. 탈퇴·정지 회원도 중복 검사에 포함된다. "
+									+ "중복 확인 후 다른 회원이 먼저 등록한 경우에도 반환된다. 다른 닉네임으로 다시 제출한다."),
 					@ApiErrorCodes.Detail(code = "IMAGE_500_1", summary = "사진 저장 실패",
 							description = "사진 형식을 확인하려고 파일 앞부분을 읽는 중 입출력 오류가 발생했거나 저장소에 사진을 올리지 못한 경우다. "
 									+ "잠시 후 다시 제출한다.")

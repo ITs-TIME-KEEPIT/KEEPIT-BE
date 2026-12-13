@@ -714,8 +714,10 @@ class KakaoFlowIntegrationTest {
 
 	@Test
 	void nicknameAvailabilityDistinguishesMissingAndInvalidInput() throws Exception {
+		// 파라미터 자체를 보내지 않으면 누락 오류를 반환하는지 확인한다.
 		mvc.perform(get(NICKNAME_AVAILABILITY)).andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+		// 파라미터가 있어도 닉네임 규칙을 위반하면 입력 오류를 반환한다.
 		for (String nickname : List.of("", "   ", "가_나", "\t가나", "12345678901")) {
 			availability(nickname).andExpect(status().isBadRequest())
 					.andExpect(jsonPath("$.code").value("AUTH_400_2"));
@@ -724,11 +726,13 @@ class KakaoFlowIntegrationTest {
 
 	@Test
 	void deletedAndSuspendedMembersKeepNicknamesUnavailable() throws Exception {
+		// 닉네임을 등록한 회원을 각각 탈퇴와 정지 상태로 바꾼다.
 		User deleted = users.saveAndFlush(User.builder().kakaoId("24292").nickname("탈퇴71").build());
 		User suspended = users.saveAndFlush(User.builder().kakaoId("24293").nickname("정지71").build());
 		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", deleted.getId());
 		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", suspended.getId());
 
+		// 두 회원의 닉네임이 계속 사용 중으로 조회되는지 확인한다.
 		for (String nickname : List.of("탈퇴71", "정지71")) {
 			availability(nickname).andExpect(status().isOk())
 					.andExpect(jsonPath("$.data.available").value(false));
@@ -736,6 +740,7 @@ class KakaoFlowIntegrationTest {
 	}
 
 	private ResultActions availability(String nickname) throws Exception {
+		// 인증 헤더 없이 닉네임을 쿼리 파라미터로 보내 공개 API를 호출한다.
 		return mvc.perform(get(NICKNAME_AVAILABILITY).param("nickname", nickname));
 	}
 
