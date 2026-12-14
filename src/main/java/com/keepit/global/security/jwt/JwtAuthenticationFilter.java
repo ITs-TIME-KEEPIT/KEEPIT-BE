@@ -75,9 +75,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 			return;
 		}
 
-		// 현재 활성 회원 권한으로만 서비스 컨트롤러에 진입한다.
+		// principal은 회원 ID를 유지하고, 검증한 세션 ID는 로그아웃에 쓸 수 있도록 details에 담는다.
 		var authority = new SimpleGrantedAuthority("ROLE_" + account.getRole().name());
 		var auth = new UsernamePasswordAuthenticationToken(account.getMemberId(), null, List.of(authority));
+		auth.setDetails(identity.get().sessionId());
 		SecurityContextHolder.getContext().setAuthentication(auth);
 		chain.doFilter(request, response);
 	}

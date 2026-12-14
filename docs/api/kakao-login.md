@@ -47,6 +47,19 @@ Authorization: Bearer <KEEPIT refreshToken>
 
 헤더가 없거나 형식이 잘못되면 `400 AUTH_400_4`, 토큰이 만료됐거나 더 이상 유효하지 않으면 `401 AUTH_401_3`, 정지 회원은 `403 AUTH_403_1`을 반환한다.
 
+## KEEPIT 로그아웃
+
+```http
+POST /api/v1/auth/logout
+Authorization: Bearer <KEEPIT accessToken>
+```
+
+요청 본문은 비워 둔다. 성공하면 `200 SUCCESS_200`과 `Cache-Control: no-store`를 반환하며 `data`는 `null`이다. 서버가 회원당 하나인 리프레시 토큰을 삭제하면 해당 세션의 액세스 토큰도 모두 무효화되어 모든 기기에서 로그아웃된다.
+
+토큰이 없거나 만료됐거나 이미 로그아웃한 세션의 토큰이면 `401 GLOBAL_401`을 반환한다. 이전 세션의 중복 로그아웃 요청이 재로그인 후에 처리돼도 새 세션은 유지된다. 유효한 액세스 토큰을 보낸 정지 회원에게는 `403 AUTH_403_1`, 가입 토큰(`signupToken`)을 보낸 미등록 회원에게는 `403 AUTH_403_2`를 반환한다.
+
+앱은 요청 결과와 관계없이 저장한 KEEPIT 토큰을 삭제하고 로그인 화면으로 이동한다. 카카오 SDK 로그아웃은 앱에서 처리한다.
+
 ## 닉네임 중복 확인
 
 프로필 등록 전 중복 확인 버튼을 누르면 `GET /api/v1/users/nickname/availability?nickname=옷장정리`를 호출한다. 인증이 필요 없는 공개 API이므로 `Authorization` 헤더 없이 보낸다.

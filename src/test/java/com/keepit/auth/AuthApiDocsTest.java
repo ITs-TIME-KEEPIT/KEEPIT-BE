@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.auth.controller.KakaoLoginController;
+import com.keepit.auth.controller.LogoutController;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.auth.service.KakaoLoginService;
 import com.keepit.auth.service.LoginTokenService;
@@ -32,7 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest({KakaoLoginController.class, ProfileController.class})
+@WebMvcTest({KakaoLoginController.class, LogoutController.class, ProfileController.class})
 @AutoConfigureMockMvc(addFilters = false)
 @Import({SwaggerConfig.class, SpringDocConfiguration.class, SpringDocConfigProperties.class,
 		SpringDocWebMvcConfiguration.class})
@@ -69,6 +70,36 @@ class AuthApiDocsTest {
 				.at("/post/responses/403/content/application~1json/examples/AUTH_403_1").isMissingNode()).isTrue();
 		assertThat(paths.path("/api/v1/users/nickname/availability")
 				.at("/get/responses/403/content/application~1json/examples/AUTH_403_1").isMissingNode()).isTrue();
+	}
+
+	@Test
+	void swaggerDocumentsLogoutWithAccessTokenAndErrorExamples() throws Exception {
+		// 로그아웃은 KEEPIT 액세스 토큰으로 호출하며 요청 본문과 파라미터가 없다.
+		String logoutPost = "$.paths['/api/v1/auth/logout'].post";
+		String successExample = logoutPost + ".responses['200'].content['application/json'].examples.SUCCESS_200.value";
+		var response = mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath(logoutPost + ".summary").value("KEEPIT 로그아웃"))
+				.andExpect(jsonPath("$.security[0].bearerAuth").isArray())
+				.andExpect(jsonPath(logoutPost + ".security.length()").value(1))
+				.andExpect(jsonPath(logoutPost + ".security[0].bearerAuth").isArray())
+				.andExpect(jsonPath(logoutPost + ".requestBody").doesNotExist())
+				.andExpect(jsonPath(logoutPost + ".parameters").doesNotExist())
+				// 성공 예시에는 별도 데이터가 없다.
+				.andExpect(jsonPath(successExample + ".code").value("SUCCESS_200"))
+				.andExpect(jsonPath(successExample + ".data").doesNotExist())
+				.andReturn().getResponse().getContentAsByteArray();
+		JsonNode operation = json.readTree(response).path("paths").path("/api/v1/auth/logout").path("post");
+		assertThat(operation.at("/security/0").propertyNames()).containsExactly("bearerAuth");
+
+		// 공통 오류 스키마와 코드별 예시, 이미 로그아웃한 세션에 대한 안내를 확인한다.
+		JsonNode responses = operation.path("responses");
+		assertErrorExamples(responses.path("401"), Map.of("GLOBAL_401", ErrorResponseCode.UNAUTHORIZED_REQUEST));
+		assertErrorExamples(responses.path("403"), Map.of(
+				"AUTH_403_1", AuthErrorCode.SUSPENDED,
+				"AUTH_403_2", AuthErrorCode.PROFILE_REQUIRED));
+		assertThat(responses.at("/401/content/application~1json/examples/GLOBAL_401/description").asString())
+				.contains("이미 로그아웃한 세션", "새 세션은 유지된다", "로그인 화면으로 이동한다");
 	}
 
 	@Test

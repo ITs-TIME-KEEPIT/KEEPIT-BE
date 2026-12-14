@@ -3,6 +3,7 @@ package com.keepit.auth.service;
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.global.exception.BaseException;
+import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.user.entity.RefreshToken;
 import com.keepit.user.entity.User;
@@ -66,6 +67,17 @@ public class LoginTokenService {
 			throw new BaseException(AuthErrorCode.INVALID_REFRESH_TOKEN);
 		}
 		return LoginResult.authenticated(userId, issue(user, session));
+	}
+
+	@Transactional
+	public void logout(long userId, long sessionId) {
+		// 로그인·재발급·프로필 등록과 같은 회원 행을 잠그고, 회원이 사라졌으면 401로 응답한다.
+		users.lockById(userId).orElseThrow(() -> new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST));
+
+		// 인증된 세션만 삭제해 재로그인으로 만들어진 새 세션을 보호한다.
+		if (refreshTokens.deleteSessionByUserIdAndId(userId, sessionId) == 0) {
+			throw new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST);
+		}
 	}
 
 	private Tokens issue(User user, RefreshToken session) {

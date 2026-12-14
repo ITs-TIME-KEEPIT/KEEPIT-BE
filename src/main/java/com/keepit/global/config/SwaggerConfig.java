@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class SwaggerConfig {
 
-	private static final String BEARER_AUTH = "bearerAuth";
+	public static final String BEARER_AUTH = "bearerAuth";
 	public static final String KAKAO_BEARER_AUTH = "kakaoBearerAuth";
 	public static final String KEEPIT_REFRESH_BEARER_AUTH = "keepitRefreshBearerAuth";
 
