@@ -5,6 +5,7 @@ import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.auth.service.LoginTokenService;
 import com.keepit.clothing.dto.RegionResponse;
 import com.keepit.global.exception.BaseException;
+import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.global.security.AuthorizationHeaders;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.image.service.ImageFileStorage;
@@ -30,7 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 회원 프로필 등록과 조회를 담당한다. */
+/** 회원 프로필 등록, 조회, 수정을 담당한다. */
 @Service
 @RequiredArgsConstructor
 public class ProfileService {
@@ -73,9 +74,7 @@ public class ProfileService {
 				.orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
 		// 전화번호를 검사하기 전에 저장할 닉네임을 검증한다.
 		String cleanNickname = normalizeNickname(nickname);
-		if (phone == null || !PHONE.matcher(phone).matches()) {
-			throw new BaseException(AuthErrorCode.INVALID_PHONE);
-		}
+		validatePhone(phone);
 
 		// 동시에 제출한 요청이나 발급 이후 정지·탈퇴된 계정을 다시 검사한다.
 		User user = userRepository.lockById(identity.memberId()).orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
@@ -95,8 +94,7 @@ public class ProfileService {
 		}
 
 		// 사진은 선택이며, 프로필 갱신과 토큰 해시 저장을 함께 커밋한다.
-		boolean hasImage = image != null && (!image.isEmpty() || StringUtils.hasLength(image.getOriginalFilename()));
-		String key = hasImage ? imageFileStorage.store(image, "profiles") : null;
+		String key = hasSelectedImage(image) ? imageFileStorage.store(image, "profiles") : null;
 		if (user.getStatus() == UserStatus.DELETED) {
 			// 재가입 전 기기에서 보관한 토큰은 이전 로그인 행을 가리키도록 한다.
 			loginTokenService.endPreviousSession(user.getId());
@@ -105,6 +103,50 @@ public class ProfileService {
 		LocalDateTime agreedAt = LocalDateTime.now(clock);
 		user.completeProfile(cleanNickname, phone, key);
 		user.recordRequiredAgreements(agreedAt);
+		flushProfileChanges();
+		return LoginResult.authenticated(user.getId(), loginTokenService.issue(user));
+	}
+
+	@Transactional
+	public MyProfileResponse updateMyProfile(Long userId, String nickname, String phone, MultipartFile profileImage) {
+		// 제출한 값만 등록과 같은 규칙으로 검사해 저장된 값은 재검증하지 않는다.
+		String cleanNickname = nickname == null ? null : normalizeNickname(nickname);
+		if (phone != null) {
+			validatePhone(phone);
+		}
+		boolean hasImage = hasSelectedImage(profileImage);
+
+		// 수정할 필드가 없으면 회원을 잠그기 전에 거절한다.
+		if (nickname == null && phone == null && !hasImage) {
+			throw new BaseException(UserErrorCode.PROFILE_UPDATE_FIELD_REQUIRED);
+		}
+
+		// 같은 회원의 수정 요청을 직렬화하고 인증 이후 바뀐 계정 상태를 다시 확인한다.
+		User user = userRepository.lockById(userId)
+				.orElseThrow(() -> new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST));
+		if (user.getStatus() == UserStatus.DELETED) {
+			throw new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST);
+		}
+		if (user.getStatus() == UserStatus.SUSPENDED) {
+			throw new BaseException(AuthErrorCode.SUSPENDED);
+		}
+		if (!user.isProfileComplete()) {
+			throw new BaseException(AuthErrorCode.PROFILE_REQUIRED);
+		}
+
+		// 선택한 사진을 저장하면 기존 저장소가 롤백 시 새 파일을 정리한다.
+		String profileImageKey = hasImage ? imageFileStorage.store(profileImage, "profiles") : null;
+
+		// 제출한 필드를 반영하고 닉네임 고유 제약 위반을 응답 전에 확인한다.
+		user.updateProfile(cleanNickname, phone, profileImageKey);
+		flushProfileChanges();
+
+		// 트랜잭션 안에서 지역과 활동 집계를 읽어 본인 조회와 같은 응답을 만든다.
+		return toMyProfileResponse(user);
+	}
+
+	private void flushProfileChanges() {
+		// 등록과 수정에서 닉네임 고유 제약 위반만 중복 오류로 변환한다.
 		try {
 			userRepository.flush();
 		} catch (DataIntegrityViolationException exception) {
@@ -116,7 +158,6 @@ public class ProfileService {
 			}
 			throw exception;
 		}
-		return LoginResult.authenticated(user.getId(), loginTokenService.issue(user));
 	}
 
 	private static String normalizeNickname(String nickname) {
@@ -143,13 +184,27 @@ public class ProfileService {
 		return cleanNickname;
 	}
 
+	private static void validatePhone(String phone) {
+		// 입력 원문이 ASCII 숫자 1~20자리인지 확인한다.
+		if (phone == null || !PHONE.matcher(phone).matches()) {
+			throw new BaseException(AuthErrorCode.INVALID_PHONE);
+		}
+	}
+
+	private static boolean hasSelectedImage(MultipartFile image) {
+		// 파일명과 내용이 모두 빈 파트는 파일을 선택하지 않은 것으로 본다.
+		return image != null && (!image.isEmpty() || StringUtils.hasLength(image.getOriginalFilename()));
+	}
+
 	@Transactional(readOnly = true)
 	public MyProfileResponse getMyProfile(Long userId) {
 		// 회원 조회가 허용된 뒤에만 옷과 거래를 집계한다.
-		User user = findVisibleUser(userId);
-		ActivitySummary activity = countActivity(user.getId());
+		return toMyProfileResponse(findVisibleUser(userId));
+	}
 
-		// 본인 응답에는 저장된 전화번호를 그대로 담는다.
+	private MyProfileResponse toMyProfileResponse(User user) {
+		// 조회와 수정에서 같은 활동 집계와 저장된 전화번호를 반환한다.
+		ActivitySummary activity = countActivity(user.getId());
 		return new MyProfileResponse(user.getId(), user.getNickname(), profileImageUrl(user),
 				RegionResponse.from(user.getRegion()), user.getPhone(), activity.clothesCount(),
 				activity.inProgressRentalCount(), activity.completedRentalCount());
