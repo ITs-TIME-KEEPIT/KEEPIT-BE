@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @Tag(name = "Clothing", description = "옷 등록·조회·관리")
 @RestController
-@RequestMapping("/api/v1/me/clothes")
+@RequestMapping("/api/v1/users/me/clothes")
 @RequiredArgsConstructor
 public class MyClothingController {
 

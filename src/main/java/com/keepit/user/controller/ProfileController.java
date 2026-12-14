@@ -53,15 +53,15 @@ public class ProfileController implements ProfileApiDocs {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok(result));
 	}
 
-	// 리터럴 me 경로를 두어 로그인 회원의 프로필을 바로 조회한다.
-	@GetMapping("/me")
+	// 고정 경로 /users/me는 회원 ID 경로보다 우선한다.
+	@GetMapping("/users/me")
 	@Override
 	public SuccessResponse<MyProfileResponse> getMyProfile(@AuthenticationPrincipal Long userId) {
 		// 보안 필터에서 확인한 회원 ID로 본인의 프로필을 조회한다.
 		return SuccessResponse.ok(profileService.getMyProfile(userId));
 	}
 
-	@PatchMapping(value = "/me", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@PatchMapping(value = "/users/me", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	@Override
 	public SuccessResponse<MyProfileResponse> updateMyProfile(@AuthenticationPrincipal Long userId,
 			@RequestParam(value = "nickname", required = false) String nickname,

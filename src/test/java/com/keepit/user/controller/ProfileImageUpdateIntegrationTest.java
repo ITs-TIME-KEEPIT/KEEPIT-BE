@@ -58,7 +58,7 @@ import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequ
 @ExtendWith(OutputCaptureExtension.class)
 class ProfileImageUpdateIntegrationTest {
 
-	private static final String PATH = "/api/v1/me";
+	private static final String PATH = "/api/v1/users/me";
 	private static final String NICKNAME = "사진회원";
 	private static final String PHONE = "01012345678";
 	private static final String NEW_PHONE = "00123456789";

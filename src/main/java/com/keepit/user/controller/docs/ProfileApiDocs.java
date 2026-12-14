@@ -204,7 +204,7 @@ public interface ProfileApiDocs {
 	@Operation(summary = "내 프로필 조회", description = """
 			KEEPIT 액세스 토큰으로 로그인한 회원의 프로필과 옷·대여 거래 개수를 조회한다.
 
-			전화번호(`phone`)는 `/api/v1/me`에서만 저장된 문자열 그대로 내려준다. 화면에 마스킹이 필요하면 앱에서 처리한다.
+			전화번호(`phone`)는 `/api/v1/users/me`에서만 저장된 문자열 그대로 내려준다. 화면에 마스킹이 필요하면 앱에서 처리한다.
 			""")
 	// 인증 누락과 요청자 상태에 따른 오류를 안내한다.
 	@ApiErrorCodes(auth = {SUSPENDED, PROFILE_REQUIRED}, global = {UNAUTHORIZED_REQUEST})
@@ -246,7 +246,7 @@ public interface ProfileApiDocs {
 
 	// 앱이 화면을 채우고 변경한 항목만 보내도록 인증과 폼 예시를 안내한다.
 	@Operation(summary = "내 프로필 수정", description = """
-			`Authorization: Bearer <KEEPIT accessToken>`으로 로그인한 본인의 프로필만 수정한다. 응답은 `GET /api/v1/me`와 같은 형식이다.
+			`Authorization: Bearer <KEEPIT accessToken>`으로 로그인한 본인의 프로필만 수정한다. 응답은 `GET /api/v1/users/me`와 같은 형식이다.
 
 			`multipart/form-data`의 `nickname`, `phone`, `profileImage`는 모두 선택이다. 생략한 항목은 기존 값을 유지한다. `nickname`과 `phone`의 빈 문자열은 형식 오류다. 세 항목을 모두 생략하거나 파일명과 내용이 모두 빈 미선택 사진 파트만 보내면 `400 USER_400_1`을 반환한다.
 
@@ -256,7 +256,7 @@ public interface ProfileApiDocs {
 
 			사진은 실제 형식과 확장자가 일치하는 JPEG·PNG를 첨부한다. 교체가 커밋되면 서버가 옛 사진 삭제를 시도한다. 삭제에 실패해도 수정 성공 응답을 반환한다. 수정 자체가 실패하면 기존 사진과 프로필 값을 유지한다.
 
-			수정 화면 초기값은 `GET /api/v1/me`로 채운다. 바뀐 항목만 보내고, 변경 사항이 없으면 요청을 보내지 않는다. 저장에 성공하면 응답의 `data`를 마이페이지에 반영한다.
+			수정 화면 초기값은 `GET /api/v1/users/me`로 채운다. 바뀐 항목만 보내고, 변경 사항이 없으면 요청을 보내지 않는다. 저장에 성공하면 응답의 `data`를 마이페이지에 반영한다.
 			""", requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
 			content = @Content(mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
 					schema = @Schema(implementation = ProfileUpdateForm.class),

@@ -38,7 +38,7 @@ class ProfileApiDocsTest {
 	void documentsMyProfileResponseAndErrors() throws Exception {
 		// 실제 OpenAPI에서 성공 예시와 이 경로에서 사용하는 응답 스키마를 확인한다.
 		JsonNode document = readApiDocs();
-		JsonNode responses = document.path("paths").path("/api/v1/me").at("/get/responses");
+		JsonNode responses = document.path("paths").path("/api/v1/users/me").at("/get/responses");
 		JsonNode success = responses.path("200").at(JSON_CONTENT);
 		JsonNode example = success.at("/examples/MY_PROFILE/value");
 		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");
@@ -65,7 +65,7 @@ class ProfileApiDocsTest {
 	void documentsMyProfileUpdateRequestAndResponses() throws Exception {
 		// PATCH 설명은 생략된 항목을 유지하고 빈 문자열을 검증하는 규칙을 안내한다.
 		JsonNode document = readApiDocs();
-		JsonNode profilePath = document.path("paths").path("/api/v1/me");
+		JsonNode profilePath = document.path("paths").path("/api/v1/users/me");
 		JsonNode patch = profilePath.path("patch");
 		assertThat(patch.path("description").asString()).contains("생략", "기존 값", "빈 문자열");
 

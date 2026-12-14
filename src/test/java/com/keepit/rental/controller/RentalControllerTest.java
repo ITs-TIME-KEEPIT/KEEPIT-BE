@@ -164,7 +164,7 @@ class RentalControllerTest {
 		loginAs(OWNER_ID);
 		when(rentalService.getReceivedRequests(OWNER_ID, 10L, RentalStatus.REQUESTED)).thenReturn(List.of());
 
-		mockMvc.perform(get("/api/v1/me/rental-requests").param("clothesId", "10").param("status", "REQUESTED"))
+		mockMvc.perform(get("/api/v1/users/me/rental-requests").param("clothesId", "10").param("status", "REQUESTED"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data").isArray());
 
@@ -389,7 +389,7 @@ class RentalControllerTest {
 						LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 22), TradeMethod.DIRECT, OWNER_ID, "주인",
 						LocalDateTime.of(2026, 11, 18, 10, 0), LocalDateTime.of(2026, 11, 20, 10, 0))));
 
-		mockMvc.perform(get("/api/v1/me/rentals"))
+		mockMvc.perform(get("/api/v1/users/me/rentals"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data[0].rentalId").value(55))
 				.andExpect(jsonPath("$.data[0].regionName").value("마포구"))
@@ -401,7 +401,7 @@ class RentalControllerTest {
 		loginAs(OWNER_ID);
 		when(myRentalService.getMyRentals(OWNER_ID, MyRentalRole.OWNER)).thenReturn(List.of());
 
-		mockMvc.perform(get("/api/v1/me/rentals").param("role", "OWNER"))
+		mockMvc.perform(get("/api/v1/users/me/rentals").param("role", "OWNER"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data").isEmpty());
 

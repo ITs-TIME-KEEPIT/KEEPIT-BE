@@ -40,7 +40,7 @@ import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequ
 @ActiveProfiles("test")
 class ProfileUpdateConcurrencyTest {
 
-	private static final String PATH = "/api/v1/me";
+	private static final String PATH = "/api/v1/users/me";
 	private static final String ORIGINAL_PHONE = "01012345678";
 	private static final int TIMEOUT_SECONDS = 30;
 

@@ -111,7 +111,7 @@ curl -X POST 'https://api.example.com/api/v1/users/profile' \
 
 ## 내 프로필 수정
 
-앱은 `PATCH /api/v1/me`에 `multipart/form-data`로 변경한 항목을 제출한다. 요청 헤더에 `Authorization: Bearer <KEEPIT accessToken>`을 보낸다. 토큰으로 확인한 본인의 프로필만 수정한다.
+앱은 `PATCH /api/v1/users/me`에 `multipart/form-data`로 변경한 항목을 제출한다. 요청 헤더에 `Authorization: Bearer <KEEPIT accessToken>`을 보낸다. 토큰으로 확인한 본인의 프로필만 수정한다.
 
 | 필드 | 필수 여부 | 값 |
 |---|---|---|
@@ -126,7 +126,7 @@ curl -X POST 'https://api.example.com/api/v1/users/profile' \
 닉네임만 수정한다.
 
 ```bash
-curl -X PATCH 'https://api.example.com/api/v1/me' \
+curl -X PATCH 'https://api.example.com/api/v1/users/me' \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   -F 'nickname=새별'
 ```
@@ -134,14 +134,14 @@ curl -X PATCH 'https://api.example.com/api/v1/me' \
 사진만 교체한다.
 
 ```bash
-curl -X PATCH 'https://api.example.com/api/v1/me' \
+curl -X PATCH 'https://api.example.com/api/v1/users/me' \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   -F 'profileImage=@profile.png'
 ```
 
 ### 200 응답
 
-응답 본문은 `GET /api/v1/me`와 같은 형식이다.
+응답 본문은 `GET /api/v1/users/me`와 같은 형식이다.
 
 ```json
 {
@@ -231,7 +231,7 @@ curl -X PATCH 'https://api.example.com/api/v1/me' \
 
 ### 프론트 연동
 
-1. 수정 화면을 열면 `GET /api/v1/me` 응답의 `data`로 초기값을 채운다.
+1. 수정 화면을 열면 `GET /api/v1/users/me` 응답의 `data`로 초기값을 채운다.
 2. 바뀐 항목만 multipart 파트에 담는다. 바뀐 사항이 없으면 저장 요청을 보내지 않는다.
 3. 저장에 성공하면 응답의 `data`를 마이페이지에 반영한다.
 
