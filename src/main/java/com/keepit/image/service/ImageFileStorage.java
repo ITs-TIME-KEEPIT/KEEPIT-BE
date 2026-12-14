@@ -56,6 +56,31 @@ public class ImageFileStorage {
 		return key;
 	}
 
+	public void deleteAfterCommit(String key) {
+		// 트랜잭션 동기화가 없으면 기다릴 커밋이 없으므로 바로 삭제한다.
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			deleteFile(key);
+			return;
+		}
+
+		// 새 키가 커밋된 뒤에만 기존 키의 파일을 삭제한다.
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				deleteFile(key);
+			}
+		});
+	}
+
+	private void deleteFile(String key) {
+		// 파일 삭제에 실패해도 요청을 실패로 바꾸지 않고 해당 키를 경고 로그에 남긴다.
+		try {
+			uploader.delete(key);
+		} catch (RuntimeException exception) {
+			log.warn("이전 이미지 파일 삭제 실패: key={}", key, exception);
+		}
+	}
+
 	/** 파일 전체가 아니라 판별에 필요한 앞부분만 읽는다. */
 	private static ImageFormat detectFormat(MultipartFile file) {
 		try (InputStream inputStream = file.getInputStream()) {

@@ -134,12 +134,18 @@ public class ProfileService {
 			throw new BaseException(AuthErrorCode.PROFILE_REQUIRED);
 		}
 
-		// 선택한 사진을 저장하면 기존 저장소가 롤백 시 새 파일을 정리한다.
+		// 교체 전 키를 보관하고, 선택한 새 사진은 롤백 시 정리되도록 저장한다.
+		String oldProfileImageKey = user.getProfileImageKey();
 		String profileImageKey = hasImage ? imageFileStorage.store(profileImage, "profiles") : null;
 
 		// 제출한 필드를 반영하고 닉네임 고유 제약 위반을 응답 전에 확인한다.
 		user.updateProfile(cleanNickname, phone, profileImageKey);
 		flushProfileChanges();
+
+		// 사진 키가 실제로 바뀌면 커밋 후에만 옛 파일을 삭제한다.
+		if (profileImageKey != null && StringUtils.hasText(oldProfileImageKey) && !profileImageKey.equals(oldProfileImageKey)) {
+			imageFileStorage.deleteAfterCommit(oldProfileImageKey);
+		}
 
 		// 트랜잭션 안에서 지역과 활동 집계를 읽어 본인 조회와 같은 응답을 만든다.
 		return toMyProfileResponse(user);
