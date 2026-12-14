@@ -13,6 +13,7 @@ import static com.keepit.global.response.code.ErrorResponseCode.UNAUTHORIZED_REQ
 import static com.keepit.image.exception.ImageErrorCode.IMAGE_FILE_REQUIRED;
 import static com.keepit.image.exception.ImageErrorCode.IMAGE_UPLOAD_FAILED;
 import static com.keepit.image.exception.ImageErrorCode.UNSUPPORTED_IMAGE_FORMAT;
+import static com.keepit.user.exception.UserErrorCode.PROFILE_UPDATE_FIELD_REQUIRED;
 import static com.keepit.user.exception.UserErrorCode.USER_NOT_FOUND;
 import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 
@@ -36,7 +37,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 회원 프로필을 등록하고 조회하는 API의 문서를 모은다. */
+/** 회원 프로필을 등록·조회·수정하는 API의 문서를 모은다. */
 @Tag(name = "Users", description = "회원 프로필")
 public interface ProfileApiDocs {
 
@@ -231,6 +232,98 @@ public interface ProfileApiDocs {
 							}
 							""")))
 	SuccessResponse<MyProfileResponse> getMyProfile(@Parameter(hidden = true) Long userId);
+
+	// 수정 폼의 세 속성은 모두 선택이며, 생략하면 기존 값을 유지한다.
+	@Schema(name = "ProfileUpdateForm")
+	record ProfileUpdateForm(
+			@Schema(description = "닉네임 (선택). 양끝 일반 공백(U+0020)을 제거한 뒤 완성형 한글·영문·숫자 2~10자. 빈 문자열은 형식 오류다.")
+			String nickname,
+			@Schema(description = "전화번호 (선택). 하이픈 없이 ASCII 숫자 1~20자리를 문자열로 보낸다. 빈 문자열은 형식 오류다.")
+			String phone,
+			@Schema(description = "프로필 사진 (선택). 실제 파일 형식과 확장자가 일치하는 JPEG·PNG 파일을 첨부한다.",
+					type = "string", format = "binary")
+			String profileImage) {}
+
+	// 앱이 화면을 채우고 변경한 항목만 보내도록 인증과 폼 예시를 안내한다.
+	@Operation(summary = "내 프로필 수정", description = """
+			`Authorization: Bearer <KEEPIT accessToken>`으로 로그인한 본인의 프로필만 수정한다. 응답은 `GET /api/v1/me`와 같은 형식이다.
+
+			`multipart/form-data`의 `nickname`, `phone`, `profileImage`는 모두 선택이다. 생략한 항목은 기존 값을 유지한다. `nickname`과 `phone`의 빈 문자열은 형식 오류다. 세 항목을 모두 생략하거나 파일명과 내용이 모두 빈 미선택 사진 파트만 보내면 `400 USER_400_1`을 반환한다.
+
+			닉네임은 양끝 일반 공백(U+0020)을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 본인의 현재 닉네임은 다시 저장할 수 있다. 대소문자를 구분하며 탈퇴·정지 회원이 쓰던 닉네임도 계속 점유된다.
+
+			전화번호는 ASCII 숫자 1~20자리다. 화면에 `010-1234-5678`로 표시되면 `01012345678`로 보낸다. 앞자리 0을 유지하도록 문자열로 전송한다.
+
+			사진은 실제 형식과 확장자가 일치하는 JPEG·PNG를 첨부한다. 교체가 커밋되면 서버가 옛 사진 삭제를 시도한다. 삭제에 실패해도 수정 성공 응답을 반환한다. 수정 자체가 실패하면 기존 사진과 프로필 값을 유지한다.
+
+			수정 화면 초기값은 `GET /api/v1/me`로 채운다. 바뀐 항목만 보내고, 변경 사항이 없으면 요청을 보내지 않는다. 저장에 성공하면 응답의 `data`를 마이페이지에 반영한다.
+			""", requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+			content = @Content(mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
+					schema = @Schema(implementation = ProfileUpdateForm.class),
+					examples = {
+							@ExampleObject(name = "NICKNAME_ONLY", summary = "닉네임만 수정",
+									value = """
+											{"nickname": "새별"}
+											"""),
+							@ExampleObject(name = "PHOTO_ONLY", summary = "사진만 교체",
+									description = "`profileImage` 파트에 `profile.png` 파일의 바이트를 첨부한다.",
+									value = """
+											{"profileImage": "profile.png"}
+											""")
+					})))
+	// 상태별 오류 본문은 실제 오류 코드와 메시지로 생성한다.
+	@ApiErrorCodes(auth = {INVALID_NICKNAME, INVALID_PHONE, SUSPENDED, PROFILE_REQUIRED, NICKNAME_TAKEN},
+			image = {IMAGE_FILE_REQUIRED, UNSUPPORTED_IMAGE_FORMAT},
+			global = UNAUTHORIZED_REQUEST,
+			user = PROFILE_UPDATE_FIELD_REQUIRED,
+			details = {
+					@ApiErrorCodes.Detail(code = "AUTH_400_2", summary = "닉네임 형식 오류",
+							description = "닉네임이 비었거나 양끝 일반 공백을 제거한 뒤 길이 또는 문자 규칙을 위반했다. 닉네임을 고쳐 보낸다."),
+					@ApiErrorCodes.Detail(code = "AUTH_400_3", summary = "전화번호 형식 오류",
+							description = "전화번호가 비었거나 ASCII 숫자 1~20자리 형식이 아니다. 하이픈과 공백을 빼고 보낸다."),
+					@ApiErrorCodes.Detail(code = "USER_400_1", summary = "수정 항목 없음",
+							description = "수정할 항목이 없거나 미선택 사진 파트만 보냈다. 변경 사항이 없으면 저장 요청을 보내지 않는다."),
+					@ApiErrorCodes.Detail(code = "IMAGE_400_1", summary = "빈 사진 파일",
+							description = "파일명은 있지만 내용이 비어 있다. 사진을 다시 선택해 보낸다."),
+					@ApiErrorCodes.Detail(code = "IMAGE_400_2", summary = "사진 형식 오류",
+							description = "JPEG·PNG 시그니처를 확인할 수 없거나 실제 파일 형식과 확장자가 다르다. 지원하는 파일을 다시 선택한다."),
+					@ApiErrorCodes.Detail(code = "GLOBAL_401", summary = "인증 필요",
+							description = "유효한 KEEPIT 액세스 토큰이 없다. 토큰을 재발급받거나 다시 로그인한다."),
+					@ApiErrorCodes.Detail(code = "AUTH_403_1", summary = "정지 회원",
+							description = "회원이 정지 상태다. 계정 정지 안내를 표시한다."),
+					@ApiErrorCodes.Detail(code = "AUTH_403_2", summary = "프로필 등록 필요",
+							description = "회원이 프로필을 완성하지 않았다. 프로필 등록 화면으로 안내한다."),
+					@ApiErrorCodes.Detail(code = "AUTH_409_2", summary = "사용 중인 닉네임",
+							description = "정규화한 닉네임을 다른 회원이 사용 중이다. 탈퇴·정지 회원도 포함한다. 다른 닉네임을 입력한다.")
+			})
+	// 저장 후 마이페이지에서 바로 사용할 수 있도록 내 프로필 조회와 같은 응답 스키마를 참조한다.
+	@ApiResponse(responseCode = "200", description = "내 프로필 수정 성공", useReturnTypeSchema = true,
+			content = @Content(mediaType = APPLICATION_JSON_VALUE,
+					schema = @Schema(ref = "#/components/schemas/SuccessResponseMyProfileResponse"),
+					examples = @ExampleObject(name = "UPDATED_MY_PROFILE", summary = "닉네임 수정 후 내 프로필", value = """
+							{
+							  "success": true,
+							  "timestamp": "2026-12-10 14:30:00",
+							  "code": "SUCCESS_200",
+							  "httpStatus": 200,
+							  "message": "호출에 성공했습니다.",
+							  "data": {
+							    "userId": 42,
+							    "nickname": "새별",
+							    "profileImageUrl": "/local-images/profiles/42.jpg",
+							    "region": {"regionId": 14, "sido": "서울", "sigungu": "마포구"},
+							    "phone": "01012345678",
+							    "clothesCount": 3,
+							    "inProgressRentalCount": 2,
+							    "completedRentalCount": 5
+							  }
+							}
+							""")))
+	SuccessResponse<MyProfileResponse> updateMyProfile(
+			@Parameter(hidden = true) Long userId,
+			@Parameter(hidden = true) String nickname,
+			@Parameter(hidden = true) String phone,
+			@Parameter(hidden = true) MultipartFile profileImage);
 
 	// 본인의 ID로 조회해도 같은 공개 프로필과 활동 요약을 반환한다.
 	@Operation(summary = "회원 프로필 조회", description = """

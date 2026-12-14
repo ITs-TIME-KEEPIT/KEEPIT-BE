@@ -62,6 +62,7 @@ public class ProfileController implements ProfileApiDocs {
 	}
 
 	@PatchMapping(value = "/me", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@Override
 	public SuccessResponse<MyProfileResponse> updateMyProfile(@AuthenticationPrincipal Long userId,
 			@RequestParam(value = "nickname", required = false) String nickname,
 			@RequestParam(value = "phone", required = false) String phone,

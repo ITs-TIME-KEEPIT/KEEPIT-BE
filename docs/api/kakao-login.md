@@ -109,6 +109,132 @@ curl -X POST 'https://api.example.com/api/v1/users/profile' \
 
 토큰을 포함한 성공 응답은 캐시하지 않는다. 프로필 완료 전에는 일반 로그인 토큰을 발급하지 않는다.
 
+## 내 프로필 수정
+
+앱은 `PATCH /api/v1/me`에 `multipart/form-data`로 변경한 항목을 제출한다. 요청 헤더에 `Authorization: Bearer <KEEPIT accessToken>`을 보낸다. 토큰으로 확인한 본인의 프로필만 수정한다.
+
+| 필드 | 필수 여부 | 값 |
+|---|---|---|
+| `nickname` | 선택 | 양끝 일반 공백(U+0020) 제거 후 완성형 한글(가~힣)·영문·숫자 2~10자. 본인 닉네임은 다시 저장할 수 있다. 대소문자를 구분하며 탈퇴·정지 회원의 닉네임도 사용 중이다. |
+| `phone` | 선택 | ASCII 숫자 1~20자리 문자열. 화면의 `010-1234-5678`은 `01012345678`로 보내고 앞자리 0을 유지한다. |
+| `profileImage` | 선택 | JPEG·PNG 파일. 확장자가 실제 파일 형식과 같아야 한다. |
+
+생략한 항목은 기존 값을 유지한다. 닉네임이나 전화번호에 빈 문자열을 보내면 각각 `AUTH_400_2`, `AUTH_400_3`을 반환한다. 세 항목을 모두 생략하거나 파일명과 내용이 모두 빈 미선택 사진 파트만 보내면 `USER_400_1`을 반환한다. 사진 교체가 커밋되면 서버가 옛 파일 삭제를 시도한다. 옛 파일 삭제가 실패해도 교체는 성공으로 처리한다. 수정 요청 자체가 실패하면 기존 프로필과 사진을 유지한다.
+
+### 요청 예시
+
+닉네임만 수정한다.
+
+```bash
+curl -X PATCH 'https://api.example.com/api/v1/me' \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -F 'nickname=새별'
+```
+
+사진만 교체한다.
+
+```bash
+curl -X PATCH 'https://api.example.com/api/v1/me' \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -F 'profileImage=@profile.png'
+```
+
+### 200 응답
+
+응답 본문은 `GET /api/v1/me`와 같은 형식이다.
+
+```json
+{
+  "success": true,
+  "timestamp": "2026-12-10 14:30:00",
+  "code": "SUCCESS_200",
+  "httpStatus": 200,
+  "message": "호출에 성공했습니다.",
+  "data": {
+    "userId": 42,
+    "nickname": "새별",
+    "profileImageUrl": "/local-images/profiles/42.jpg",
+    "region": {"regionId": 14, "sido": "서울", "sigungu": "마포구"},
+    "phone": "01012345678",
+    "clothesCount": 3,
+    "inProgressRentalCount": 2,
+    "completedRentalCount": 5
+  }
+}
+```
+
+### 오류 응답
+
+| 응답 | 발생 조건 |
+|---|---|
+| `400 AUTH_400_2` | 닉네임이 비었거나 정규화 후 길이 또는 문자 규칙을 위반함 |
+| `400 AUTH_400_3` | 전화번호가 비었거나 ASCII 숫자 1~20자리가 아님 |
+| `400 USER_400_1` | 수정 항목을 모두 생략했거나 미선택 사진 파트만 제출함 |
+| `400 IMAGE_400_1` | 사진 파일명은 있으나 내용이 비어 있음 |
+| `400 IMAGE_400_2` | JPEG·PNG 시그니처를 확인할 수 없거나 실제 파일 형식과 확장자가 다름 |
+| `401 GLOBAL_401` | KEEPIT 액세스 토큰이 없거나 만료됐거나 무효임 |
+| `403 AUTH_403_1` | 정지된 회원 |
+| `403 AUTH_403_2` | 프로필 등록을 완료하지 않은 회원 |
+| `409 AUTH_409_2` | 다른 회원이 정규화한 닉네임을 이미 사용 중임 |
+
+**400 · 수정 항목 없음**
+
+```json
+{
+  "success": false,
+  "timestamp": "2026-12-10 14:30:00",
+  "code": "USER_400_1",
+  "httpStatus": 400,
+  "message": "닉네임, 전화번호, 프로필 사진 중 하나 이상을 보내 주세요.",
+  "data": null
+}
+```
+
+**401 · 인증 필요**
+
+```json
+{
+  "success": false,
+  "timestamp": "2026-12-10 14:30:00",
+  "code": "GLOBAL_401",
+  "httpStatus": 401,
+  "message": "인증이 필요합니다.",
+  "data": null
+}
+```
+
+**403 · 프로필 등록 필요**
+
+```json
+{
+  "success": false,
+  "timestamp": "2026-12-10 14:30:00",
+  "code": "AUTH_403_2",
+  "httpStatus": 403,
+  "message": "서비스를 이용하려면 프로필 등록을 완료해 주세요.",
+  "data": null
+}
+```
+
+**409 · 사용 중인 닉네임**
+
+```json
+{
+  "success": false,
+  "timestamp": "2026-12-10 14:30:00",
+  "code": "AUTH_409_2",
+  "httpStatus": 409,
+  "message": "이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.",
+  "data": null
+}
+```
+
+### 프론트 연동
+
+1. 수정 화면을 열면 `GET /api/v1/me` 응답의 `data`로 초기값을 채운다.
+2. 바뀐 항목만 multipart 파트에 담는다. 바뀐 사항이 없으면 저장 요청을 보내지 않는다.
+3. 저장에 성공하면 응답의 `data`를 마이페이지에 반영한다.
+
 ## 닉네임 중복 기준
 
 닉네임은 양끝 ASCII 공백을 제거한 뒤 비교한다. V8부터는 대소문자를 구분하는 바이너리 비교를 사용한다. `Mint`와 `mint`는 서로 다른 닉네임이고, `"  Mint "`로 등록하면 `Mint`를 점유한다. 탈퇴·정지 회원도 닉네임을 유지하므로 다른 회원은 해당 닉네임을 사용할 수 없다.
