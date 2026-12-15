@@ -2,6 +2,7 @@ package com.keepit.user.service;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -33,6 +34,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionDefinition;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -48,6 +51,7 @@ class ProfileUpdateConcurrencyTest {
 	@Autowired private UserRepository users;
 	@Autowired private KakaoMemberService members;
 	@Autowired private JdbcTemplate jdbc;
+	@Autowired private PlatformTransactionManager transactions;
 
 	private final List<Long> createdUserIds = new ArrayList<>();
 
@@ -107,13 +111,35 @@ class ProfileUpdateConcurrencyTest {
 		String nickname = "경합새이름";
 		String phone = "01099887766";
 
-		// 두 요청을 동시에 시작하고 각각 정상 처리됐는지 확인한다.
-		List<MvcResult> results = performConcurrently(
-				updateRequest(authorization, "phone", phone),
-				updateRequest(authorization, "nickname", nickname));
-		for (MvcResult result : results) {
-			status().isOk().match(result);
-			jsonPath("$.code").value("SUCCESS_200").match(result);
+		// 첫 PATCH가 참여한 트랜잭션의 커밋을 늦춰 회원 행 잠금을 유지한다.
+		var executor = Executors.newSingleThreadExecutor();
+		try {
+			var transaction = transactions.getTransaction(new DefaultTransactionDefinition());
+			try {
+				mvc.perform(updateRequest(authorization, "phone", phone))
+						.andExpect(status().isOk()).andExpect(jsonPath("$.code").value("SUCCESS_200"));
+				var second = executor.submit(() -> mvc.perform(updateRequest(authorization, "nickname", nickname))
+						.andExpect(status().isOk()).andExpect(jsonPath("$.code").value("SUCCESS_200")).andReturn());
+
+				// 두 번째 PATCH가 UPDATE가 아닌 회원 행의 잠금 조회에서 기다리는지 MySQL에서 확인한다.
+				await().atMost(TIMEOUT_SECONDS, SECONDS).until(() -> jdbc.queryForObject("""
+						SELECT COUNT(*) FROM information_schema.processlist
+						WHERE id <> CONNECTION_ID() AND db = DATABASE() AND command IN ('Query', 'Execute')
+						  AND LOWER(info) LIKE 'select%from users %for update%'
+						""", Integer.class) > 0);
+				assertThat(second.isDone()).isFalse();
+
+				// 첫 커밋으로 잠금을 풀어야 두 번째 PATCH가 성공한다.
+				transactions.commit(transaction);
+				second.get(TIMEOUT_SECONDS, SECONDS);
+			} finally {
+				if (!transaction.isCompleted()) {
+					transactions.rollback(transaction);
+				}
+			}
+		} finally {
+			executor.shutdownNow();
+			assertThat(executor.awaitTermination(TIMEOUT_SECONDS, SECONDS)).isTrue();
 		}
 
 		// 두 요청이 커밋된 뒤 새 GET과 DB에 두 변경값이 함께 남는지 확인한다.
