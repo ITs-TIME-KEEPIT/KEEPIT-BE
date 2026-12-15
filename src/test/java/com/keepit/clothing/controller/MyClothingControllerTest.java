@@ -36,7 +36,7 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
  */
 class MyClothingControllerTest {
 
-	private static final String URL = "/api/v1/me/clothes";
+	private static final String URL = "/api/v1/users/me/clothes";
 
 	/** 토큰에서 꺼낸 회원 id. 고정값 1이 아닌 값으로 토큰 사용자가 쓰이는지 확인한다. */
 	private static final Long LOGIN_USER_ID = 7L;

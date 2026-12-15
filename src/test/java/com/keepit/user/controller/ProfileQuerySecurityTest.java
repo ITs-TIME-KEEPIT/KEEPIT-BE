@@ -29,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 class ProfileQuerySecurityTest {
 
-	private static final String PATH = "/api/v1/me";
+	private static final String PATH = "/api/v1/users/me";
 	private static final String PHONE = "010-1234-5678";
 
 	@Autowired private MockMvc mvc;
@@ -102,6 +102,16 @@ class ProfileQuerySecurityTest {
 				.andExpect(jsonPath("$.data.clothesCount").value(0))
 				.andExpect(jsonPath("$.data.inProgressRentalCount").value(0))
 				.andExpect(jsonPath("$.data.completedRentalCount").value(0));
+	}
+
+	@Test
+	@DisplayName("정상 액세스 토큰으로 이전 내 프로필 경로를 조회하면 404 GLOBAL_404를 반환한다")
+	void returnsNotFoundForTheRemovedMyProfilePath() throws Exception {
+		// 실제 로그인 토큰으로 보안 필터를 통과한 요청에서 이전 경로의 404를 확인한다.
+		String authorization = authorizationFor(saveCompletedUser());
+		mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, authorization))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("GLOBAL_404"));
 	}
 
 	private User saveCompletedUser() {

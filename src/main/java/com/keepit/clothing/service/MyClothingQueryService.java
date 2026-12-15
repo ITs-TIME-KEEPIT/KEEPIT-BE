@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 내 옷 목록 조회 (MYP-610, GET /api/v1/me/clothes).
+ * 내 옷 목록 조회 (MYP-610, GET /api/v1/users/me/clothes).
  * 쿼리는 옷 개수와 상관없이 한 묶음에 4번이다: 옷 목록, 대표 사진, 진행 중 거래 기간, 대여 집계(빈 묶음이면 옷 목록 1번).
  * 대여 정보는 대여 파트 코드를 고치지 않고 clothing 쪽 JPQL로 Rental을 읽는다.
  */

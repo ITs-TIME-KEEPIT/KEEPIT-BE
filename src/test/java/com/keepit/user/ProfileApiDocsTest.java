@@ -38,7 +38,7 @@ class ProfileApiDocsTest {
 	void documentsMyProfileResponseAndErrors() throws Exception {
 		// 실제 OpenAPI에서 성공 예시와 이 경로에서 사용하는 응답 스키마를 확인한다.
 		JsonNode document = readApiDocs();
-		JsonNode responses = document.path("paths").path("/api/v1/me").at("/get/responses");
+		JsonNode responses = document.path("paths").path("/api/v1/users/me").at("/get/responses");
 		JsonNode success = responses.path("200").at(JSON_CONTENT);
 		JsonNode example = success.at("/examples/MY_PROFILE/value");
 		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");
@@ -58,6 +58,53 @@ class ProfileApiDocsTest {
 		assertErrorExamples(responses, 401, "GLOBAL_401");
 		assertErrorExamples(responses, 403, "AUTH_403_1", "AUTH_403_2");
 		assertThat(responses.path("404").at(JSON_CONTENT + "/examples/USER_404_1").isMissingNode()).isTrue();
+	}
+
+	@Test
+	@DisplayName("내 프로필 수정 문서는 선택 입력과 사진 첨부 예시, 조회와 같은 응답 및 오류를 제공한다")
+	void documentsMyProfileUpdateRequestAndResponses() throws Exception {
+		// PATCH 설명은 생략된 항목을 유지하고 빈 문자열을 검증하는 규칙을 안내한다.
+		JsonNode document = readApiDocs();
+		JsonNode profilePath = document.path("paths").path("/api/v1/users/me");
+		JsonNode patch = profilePath.path("patch");
+		assertThat(patch.path("description").asString()).contains("생략", "기존 값", "빈 문자열");
+
+		// multipart 스키마에는 선택 속성 세 개가 있고 사진은 바이너리 파일로 표시된다.
+		JsonNode multipart = patch.at("/requestBody/content/multipart~1form-data");
+		String formRef = multipart.at("/schema/$ref").asString();
+		assertThat(formRef).isEqualTo("#/components/schemas/ProfileUpdateForm");
+		JsonNode form = document.at(formRef.substring(1));
+		assertThat(form.path("required").size()).isZero();
+		JsonNode properties = form.path("properties");
+		assertThat(properties.propertyNames()).containsExactlyInAnyOrder("nickname", "phone", "profileImage");
+		assertThat(properties.at("/profileImage/type").asString()).isEqualTo("string");
+		assertThat(properties.at("/profileImage/format").asString()).isEqualTo("binary");
+
+		// 각 요청 예시에는 변경하는 항목 하나만 포함된다.
+		JsonNode requestExamples = multipart.path("examples");
+		assertThat(requestExamples.propertyNames()).containsExactlyInAnyOrder("NICKNAME_ONLY", "PHOTO_ONLY");
+		JsonNode nicknameExample = requestExamples.at("/NICKNAME_ONLY/value");
+		assertThat(nicknameExample.propertyNames()).containsExactly("nickname");
+		assertThat(nicknameExample.path("nickname").asString()).isEqualTo("새별");
+		JsonNode photoExample = requestExamples.at("/PHOTO_ONLY/value");
+		assertThat(photoExample.propertyNames()).containsExactly("profileImage");
+		assertThat(photoExample.path("profileImage").asString()).isEqualTo("profile.png");
+
+		// 성공 응답은 GET과 같은 스키마를 참조하고 예시의 data도 그 속성만 담는다.
+		JsonNode responses = patch.path("responses");
+		JsonNode success = responses.path("200").at(JSON_CONTENT);
+		JsonNode getSuccess = profilePath.at("/get/responses/200" + JSON_CONTENT);
+		assertThat(success.at("/schema/$ref").asString()).isEqualTo(getSuccess.at("/schema/$ref").asString());
+		JsonNode successExample = success.at("/examples/UPDATED_MY_PROFILE/value");
+		assertThat(successExample.path("code").asString()).isEqualTo("SUCCESS_200");
+		assertThat(successExample.path("data").propertyNames()).containsExactlyInAnyOrderElementsOf(
+				profileProperties(document, success, "MyProfileResponse").propertyNames());
+
+		// 상태별 실제 오류 코드가 공통 오류 응답 형식으로 제공된다.
+		assertErrorExamples(responses, 400, "AUTH_400_2", "AUTH_400_3", "USER_400_1", "IMAGE_400_1", "IMAGE_400_2");
+		assertErrorExamples(responses, 401, "GLOBAL_401");
+		assertErrorExamples(responses, 403, "AUTH_403_1", "AUTH_403_2");
+		assertErrorExamples(responses, 409, "AUTH_409_2");
 	}
 
 	@Test

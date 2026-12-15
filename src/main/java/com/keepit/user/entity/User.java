@@ -111,6 +111,19 @@ public class User extends BaseTimeEntity {
 		}
 	}
 
+	public void updateProfile(String nickname, String phone, String profileImageKey) {
+		// 요청에 포함된 프로필 값만 덮어쓰고 생략된 값은 유지한다.
+		if (nickname != null) {
+			this.nickname = nickname;
+		}
+		if (phone != null) {
+			this.phone = phone;
+		}
+		if (profileImageKey != null) {
+			this.profileImageKey = profileImageKey;
+		}
+	}
+
 	// 같은 요청에서 확인한 두 동의에 하나의 시각을 기록한다.
 	public void recordRequiredAgreements(LocalDateTime agreedAt) {
 		this.termsAgreedAt = agreedAt;

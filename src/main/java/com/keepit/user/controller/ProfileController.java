@@ -14,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 회원 프로필 등록과 본인·다른 회원의 프로필 조회를 처리한다. */
+/** 회원 프로필 등록, 본인 프로필 수정, 본인·다른 회원의 프로필 조회를 처리한다. */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
@@ -52,12 +53,22 @@ public class ProfileController implements ProfileApiDocs {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok(result));
 	}
 
-	// 리터럴 me 경로를 두어 로그인 회원의 프로필을 바로 조회한다.
-	@GetMapping("/me")
+	// 고정 경로 /users/me는 회원 ID 경로보다 우선한다.
+	@GetMapping("/users/me")
 	@Override
 	public SuccessResponse<MyProfileResponse> getMyProfile(@AuthenticationPrincipal Long userId) {
 		// 보안 필터에서 확인한 회원 ID로 본인의 프로필을 조회한다.
 		return SuccessResponse.ok(profileService.getMyProfile(userId));
+	}
+
+	@PatchMapping(value = "/users/me", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@Override
+	public SuccessResponse<MyProfileResponse> updateMyProfile(@AuthenticationPrincipal Long userId,
+			@RequestParam(value = "nickname", required = false) String nickname,
+			@RequestParam(value = "phone", required = false) String phone,
+			@RequestParam(value = "profileImage", required = false) MultipartFile profileImage) {
+		// 보안 필터에서 확인한 회원 ID로 본인의 프로필만 수정한다.
+		return SuccessResponse.ok(profileService.updateMyProfile(userId, nickname, phone, profileImage));
 	}
 
 	@GetMapping("/users/{userId}")

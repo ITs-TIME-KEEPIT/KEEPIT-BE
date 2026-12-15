@@ -30,7 +30,7 @@ class MyClothingListSecurityTest {
 	@Test
 	@DisplayName("토큰 없이 내 옷 목록을 조회하면 401 GLOBAL_401")
 	void 인증_없음() throws Exception {
-		mockMvc.perform(get("/api/v1/me/clothes"))
+		mockMvc.perform(get("/api/v1/users/me/clothes"))
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("GLOBAL_401"));
 	}

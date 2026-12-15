@@ -63,7 +63,7 @@ class ProfileControllerTest {
 	@DisplayName("내 프로필 경로는 로그인한 회원의 프로필을 조회한다")
 	void routesMeToTheAuthenticatedMembersProfile() throws Exception {
 		// 실제 로그인 토큰으로 요청해 내 프로필 경로가 정상 응답하는지 확인한다.
-		mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, authorization))
+		mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, authorization))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
 				.andExpect(jsonPath("$.data.userId").value(requesterId.intValue()));

@@ -95,7 +95,7 @@ public class RentalController {
 	}
 
 	@Operation(summary = "받은 대여 신청 목록 (RENT-420)", description = "내 옷에 들어온 신청. 옷·상태로 거를 수 있고 최신순.")
-	@GetMapping("/me/rental-requests")
+	@GetMapping("/users/me/rental-requests")
 	public SuccessResponse<List<ReceivedRentalRequestResponse>> getReceivedRequests(
 			@AuthenticationPrincipal Long userId,
 			@Parameter(description = "특정 옷만 보기") @RequestParam(required = false) Long clothesId,
@@ -106,7 +106,7 @@ public class RentalController {
 	@Operation(summary = "내 거래 내역 (MYP-601)",
 			description = "role=BORROWER는 빌린 옷, OWNER는 빌려준 옷. 모든 상태를 최신 신청순으로 준다. "
 					+ "카드를 누르면 거래 상세(GET /rentals/{rentalId})로 들어간다.")
-	@GetMapping("/me/rentals")
+	@GetMapping("/users/me/rentals")
 	public SuccessResponse<List<MyRentalResponse>> getMyRentals(
 			@AuthenticationPrincipal Long userId,
 			@Parameter(description = "탭. BORROWER=빌린 옷(기본), OWNER=빌려준 옷", example = "BORROWER")
