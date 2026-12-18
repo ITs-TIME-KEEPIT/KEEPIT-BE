@@ -2,9 +2,11 @@ package com.keepit.rental.repository;
 
 import com.keepit.rental.entity.Rental;
 import com.keepit.rental.entity.RentalStatus;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -59,5 +61,12 @@ public interface RentalRepository extends JpaRepository<Rental, Long> {
 			order by r.requestedAt desc, r.id desc
 			""")
 	List<Rental> findAllLentBy(@Param("ownerId") Long ownerId);
+
+	/**
+	 * 응답 기한이 지난 신청 (RENT-440 자동 만료 배치). 기한이 오래 지난 것부터 묶음 단위로 가져온다.
+	 * {@code idx_rentals_status_expires (status, expires_at)}를 그대로 탄다.
+	 */
+	List<Rental> findAllByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(RentalStatus status, LocalDateTime now,
+			Pageable pageable);
 
 }

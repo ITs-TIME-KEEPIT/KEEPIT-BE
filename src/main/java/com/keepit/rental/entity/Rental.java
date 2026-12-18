@@ -304,6 +304,12 @@ public class Rental extends BaseTimeEntity {
 		return changeStatus(RentalStatus.INVALIDATED, ActorType.SYSTEM, null, "기간이 겹치는 다른 신청이 수락됨");
 	}
 
+	/** 응답 기한(신청 + 48시간)까지 주인이 응답하지 않아 신청이 만료된다 (RENT-440). */
+	public RentalStatusLog expire() {
+		requireStatus(RentalStatus.REQUESTED);
+		return changeStatus(RentalStatus.EXPIRED, ActorType.SYSTEM, null, "응답 기한(48시간) 내 무응답");
+	}
+
 	private void requireStatus(RentalStatus expected) {
 		if (status != expected) {
 			throw new RentalException(RentalErrorCode.INVALID_RENTAL_STATUS);
