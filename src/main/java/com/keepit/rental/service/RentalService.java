@@ -167,14 +167,16 @@ public class RentalService {
 		statusLogRepository.save(rental.reject(reason, reasonDetail));
 	}
 
-	/** 수락 전 신청자가 취소한다. 주인의 수락과 동시에 들어와도 한쪽만 반영되게 같은 순서로 잠근다. */
+	/**
+	 * 거래를 취소한다 (RENT-450). 수락 전에는 신청자만 사유 없이, 수락 후 전달 전에는 양쪽이 사유를 적어 취소한다.
+	 * 주인의 수락과 동시에 들어와도 한쪽만 반영되게 수락과 같은 순서로 잠근다.
+	 * 수락된 거래가 취소되면 상태가 예약 상태에서 빠지므로 그 기간은 다시 신청할 수 있게 된다.
+	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
-	public void cancel(Long borrowerId, Long rentalId) {
+	public void cancel(Long userId, Long rentalId, String reason) {
 		Rental rental = lockClothingAndGetRental(rentalId);
-		if (!rental.isBorrowedBy(borrowerId)) {
-			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
-		}
-		statusLogRepository.save(rental.cancelByBorrower());
+		ActorType actorType = actorTypeOf(rental, userId);
+		statusLogRepository.save(rental.cancel(actorType, reason));
 	}
 
 	/** 옷 주인이 옷을 넘겼다고 표시한다 (TRD-510). 전달 직전 사진(전면·후면·라벨)이 있어야 한다. */
@@ -230,14 +232,7 @@ public class RentalService {
 	public RentalDetailResponse getDetail(Long userId, Long rentalId) {
 		// 상대 정보를 읽기 전에 거래를 찾고 조회자의 역할과 권한을 확인한다.
 		Rental rental = getRental(rentalId);
-		ActorType viewerRole;
-		if (rental.isOwnedBy(userId)) {
-			viewerRole = ActorType.OWNER;
-		} else if (rental.isBorrowedBy(userId)) {
-			viewerRole = ActorType.BORROWER;
-		} else {
-			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
-		}
+		ActorType viewerRole = actorTypeOf(rental, userId);
 
 		// 조회자의 역할에 맞춰 응답에 담을 상대 회원을 고른다.
 		User counterpart = viewerRole == ActorType.OWNER ? rental.getBorrower() : rental.getOwner();
@@ -252,6 +247,17 @@ public class RentalService {
 		// 상대 카드에 쓰는 사진 URL은 번호 공개 여부와 별개로 채운다.
 		String counterpartProfileImageUrl = profileImageUrl(counterpart);
 		return RentalDetailResponse.of(rental, viewerRole, counterpartPhone, counterpartProfileImageUrl);
+	}
+
+	/** 이 거래에서 사용자의 역할(주인·대여자). 당사자가 아니면 권한 오류를 낸다. */
+	private ActorType actorTypeOf(Rental rental, Long userId) {
+		if (rental.isOwnedBy(userId)) {
+			return ActorType.OWNER;
+		}
+		if (rental.isBorrowedBy(userId)) {
+			return ActorType.BORROWER;
+		}
+		throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 	}
 
 	private String profileImageUrl(User user) {

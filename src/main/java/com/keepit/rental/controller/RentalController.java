@@ -9,6 +9,7 @@ import com.keepit.rental.dto.MyRentalRole;
 import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
+import com.keepit.rental.dto.RentalCancelRequest;
 import com.keepit.rental.dto.RentalCheckpointResponse;
 import com.keepit.rental.dto.RentalCreateRequest;
 import com.keepit.rental.dto.RentalDetailResponse;
@@ -302,12 +303,18 @@ public class RentalController {
 		return SuccessResponse.ok(checkpointService.getCheckpoints(userId, rentalId));
 	}
 
-	@Operation(summary = "대여 신청 취소 (RENT-450)", description = "수락 전, 신청자만 가능. 수락 후 취소는 아직 지원하지 않는다.")
+	@Operation(summary = "대여 신청·거래 취소 (RENT-450)",
+			description = "수락 전(REQUESTED)에는 신청자만 사유 없이 취소한다(본문 생략 가능). "
+					+ "수락 후 전달 전(ACCEPTED)에는 옷 주인·대여자 모두 취소할 수 있고 사유가 필수다. "
+					+ "옷을 넘긴 뒤(HANDED_OVER 이후)에는 취소할 수 없다. "
+					+ "수락된 거래가 취소되면 그 기간은 다시 신청할 수 있게 된다.")
 	@PatchMapping("/rentals/{rentalId}/cancel")
 	public SuccessResponse<Void> cancel(
 			@AuthenticationPrincipal Long userId,
-			@PathVariable Long rentalId) {
-		rentalService.cancel(userId, rentalId);
+			@PathVariable Long rentalId,
+			// 수락 전 취소는 사유가 없으므로 본문 없이 들어오는 요청도 그대로 받는다.
+			@Valid @RequestBody(required = false) RentalCancelRequest request) {
+		rentalService.cancel(userId, rentalId, request == null ? null : request.reason());
 		return SuccessResponse.ok();
 	}
 

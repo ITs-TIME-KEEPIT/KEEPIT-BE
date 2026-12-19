@@ -26,6 +26,7 @@ public enum RentalErrorCode implements BaseResponseCode {
 	CHECKPOINT_PHOTO_PART_DUPLICATED("RENTAL_400_12", HttpStatus.BAD_REQUEST, "같은 부위 사진은 한 장만 올릴 수 있습니다."),
 	CHECKPOINT_PHOTO_PART_MISSING("RENTAL_400_13", HttpStatus.BAD_REQUEST, "전면·후면·라벨 사진이 모두 필요합니다."),
 	CHECKPOINT_IMAGE_UNUSABLE("RENTAL_400_14", HttpStatus.BAD_REQUEST, "사용할 수 없는 사진이 포함되어 있습니다."),
+	CANCEL_REASON_REQUIRED("RENTAL_400_15", HttpStatus.BAD_REQUEST, "취소 사유를 입력해 주세요."),
 
 	RENTAL_ACCESS_DENIED("RENTAL_403_1", HttpStatus.FORBIDDEN, "이 대여 건에 대한 권한이 없습니다."),
 

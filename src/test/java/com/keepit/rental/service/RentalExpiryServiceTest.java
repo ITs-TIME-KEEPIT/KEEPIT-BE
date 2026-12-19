@@ -161,7 +161,7 @@ class RentalExpiryServiceTest {
 	@Test
 	void 잠그는_사이에_취소된_신청은_건너뛴다() {
 		Rental canceled = overdueRequest();
-		canceled.cancelByBorrower();
+		canceled.cancel(ActorType.BORROWER, null);
 		givenOverdueIds(1L);
 		when(rentalRepository.findById(1L)).thenReturn(Optional.of(canceled));
 

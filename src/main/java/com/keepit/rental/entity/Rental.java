@@ -246,11 +246,42 @@ public class Rental extends BaseTimeEntity {
 		return changeStatus(RentalStatus.REJECTED, ActorType.OWNER, owner, null);
 	}
 
-	/** 수락 전 대여자가 신청을 취소한다. 사유는 받지 않는다. (수락 후 취소는 UT 이후) */
-	public RentalStatusLog cancelByBorrower() {
-		requireStatus(RentalStatus.REQUESTED);
-		this.canceledBy = ActorType.BORROWER;
-		return changeStatus(RentalStatus.CANCELED, ActorType.BORROWER, borrower, null);
+	/**
+	 * 거래를 취소한다 (RENT-450).
+	 * 수락 전에는 대여자만 사유 없이 취소할 수 있고,
+	 * 수락 후 전달 전에는 양쪽 모두 사유를 적어 취소할 수 있다. 옷을 넘긴 뒤에는 취소할 수 없다.
+	 *
+	 * @param actorType 취소하는 사람의 역할 (BORROWER 또는 OWNER)
+	 * @param reason    취소 사유. 수락 후 취소에서만 필수
+	 */
+	public RentalStatusLog cancel(ActorType actorType, String reason) {
+		// 수락 전에는 신청을 낸 대여자만 거둬들일 수 있고, 사유도 남기지 않는다.
+		if (status == RentalStatus.REQUESTED) {
+			if (actorType != ActorType.BORROWER) {
+				throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
+			}
+			this.canceledBy = ActorType.BORROWER;
+			return changeStatus(RentalStatus.CANCELED, ActorType.BORROWER, borrower, null);
+		}
+
+		// 수락 후에는 약속이 잡힌 뒤라 양쪽 모두 사유를 남겨야 취소할 수 있다.
+		if (status == RentalStatus.ACCEPTED) {
+			if (reason == null || reason.isBlank()) {
+				throw new RentalException(RentalErrorCode.CANCEL_REASON_REQUIRED);
+			}
+			String detail = reason.strip();
+			this.cancelReason = detail;
+			this.canceledBy = actorType;
+			return changeStatus(RentalStatus.CANCELED, actorType, actorOf(actorType), detail);
+		}
+
+		// 옷이 이미 오간 뒤(전달·수령·반납)나 끝난 거래는 취소 대신 문제 신고로 다룬다.
+		throw new RentalException(RentalErrorCode.INVALID_RENTAL_STATUS);
+	}
+
+	/** 역할에 해당하는 거래 당사자. 이력의 actor로 남긴다. */
+	private User actorOf(ActorType actorType) {
+		return actorType == ActorType.OWNER ? owner : borrower;
 	}
 
 	/** 옷 주인이 옷을 넘겼다고 표시한다 (TRD-510). 전달 사진 확인은 RentalService가 한다. */

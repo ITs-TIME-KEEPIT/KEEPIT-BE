@@ -328,21 +328,84 @@ class RentalServiceTest {
 		}
 
 		@Test
-		void 신청자가_취소한다() {
+		void 신청자가_수락_전에_취소한다() {
 			Rental target = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
 			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
 
-			rentalService.cancel(2L, 1L);
+			rentalService.cancel(2L, 1L, null);
 
 			assertThat(target.getStatus()).isEqualTo(RentalStatus.CANCELED);
+			assertThat(target.getCanceledBy()).isEqualTo(ActorType.BORROWER);
 		}
 
 		@Test
-		void 주인은_신청자_취소를_할_수_없다() {
+		void 주인은_수락_전_취소를_할_수_없다() {
 			Rental target = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
 			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
 
-			assertError(() -> rentalService.cancel(1L, 1L), RentalErrorCode.RENTAL_ACCESS_DENIED);
+			assertError(() -> rentalService.cancel(1L, 1L, "사정이 생겼어요"), RentalErrorCode.RENTAL_ACCESS_DENIED);
+			assertThat(target.getStatus()).isEqualTo(RentalStatus.REQUESTED);
+		}
+
+		@ParameterizedTest
+		@CsvSource({"1, OWNER", "2, BORROWER"})
+		void 수락_후에는_양쪽_모두_사유를_적어_취소한다(Long userId, ActorType expectedActor) {
+			Rental target = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+
+			rentalService.cancel(userId, 1L, "사정이 생겼어요");
+
+			assertThat(target.getStatus()).isEqualTo(RentalStatus.CANCELED);
+			assertThat(target.getCanceledBy()).isEqualTo(expectedActor);
+			assertThat(target.getCancelReason()).isEqualTo("사정이 생겼어요");
+			ArgumentCaptor<RentalStatusLog> log = ArgumentCaptor.forClass(RentalStatusLog.class);
+			verify(statusLogRepository).save(log.capture());
+			assertThat(log.getValue().getFromStatus()).isEqualTo(RentalStatus.ACCEPTED);
+			assertThat(log.getValue().getActorType()).isEqualTo(expectedActor);
+		}
+
+		@Test
+		void 수락_후_취소에_사유가_없으면_취소할_수_없다() {
+			Rental target = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+
+			assertError(() -> rentalService.cancel(2L, 1L, null), RentalErrorCode.CANCEL_REASON_REQUIRED);
+			assertThat(target.getStatus()).isEqualTo(RentalStatus.ACCEPTED);
+			verify(statusLogRepository, never()).save(any());
+		}
+
+		@Test
+		void 당사자가_아니면_취소할_수_없다() {
+			Rental target = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+
+			assertError(() -> rentalService.cancel(3L, 1L, "사정이 생겼어요"), RentalErrorCode.RENTAL_ACCESS_DENIED);
+			assertThat(target.getStatus()).isEqualTo(RentalStatus.ACCEPTED);
+		}
+
+		@Test
+		void 취소도_옷을_잠근_뒤_신청을_읽는다() {
+			Rental target = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+
+			rentalService.cancel(2L, 1L, "사정이 생겼어요");
+
+			// 같은 옷의 수락·거절과 같은 순서로 잠가야 서로 기다린다
+			InOrder order = inOrder(rentalRepository, supportRepository);
+			order.verify(rentalRepository).findClothingIdById(1L);
+			order.verify(supportRepository).findClothingForUpdate(CLOTHING_ID);
+			order.verify(rentalRepository).findById(1L);
+		}
+
+		@Test
+		void 수락된_거래를_취소하면_그_기간이_다시_비어_날짜를_막지_않는다() {
+			Rental target = accepted(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+
+			rentalService.cancel(1L, 1L, "사정이 생겼어요");
+
+			// 취소된 거래는 예약 상태 집합에서 빠지므로 같은 기간을 다시 신청할 수 있다
+			assertThat(RentalSchedulePolicy.RESERVED_STATUSES).doesNotContain(target.getStatus());
 		}
 
 	}
