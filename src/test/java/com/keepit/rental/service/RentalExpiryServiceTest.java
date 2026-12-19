@@ -185,6 +185,21 @@ class RentalExpiryServiceTest {
 	}
 
 	@Test
+	void 한_건이_실패해도_나머지는_계속_만료한다() {
+		Rental second = overdueRequest();
+		givenOverdueIds(1L, 2L);
+		when(rentalRepository.findClothingIdById(1L)).thenThrow(new IllegalStateException("잠금 실패"));
+		when(rentalRepository.findById(2L)).thenReturn(Optional.of(second));
+
+		int expiredCount = service.expireOverdueRequests();
+
+		// 앞 건에서 예외가 나도 반복문이 멈추지 않는다.
+		assertThat(expiredCount).isEqualTo(1);
+		assertThat(second.getStatus()).isEqualTo(RentalStatus.EXPIRED);
+		verify(statusLogRepository, times(1)).save(any());
+	}
+
+	@Test
 	void 주입받은_시각과_신청_상태로_한_번에_가져올_만큼만_조회한다() {
 		givenOverdueIds();
 

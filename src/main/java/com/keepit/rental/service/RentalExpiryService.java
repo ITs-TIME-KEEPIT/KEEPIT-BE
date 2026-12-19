@@ -8,6 +8,7 @@ import com.keepit.rental.repository.RentalSupportRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -28,9 +29,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 나중에 커밋한 쪽이 앞선 상태를 덮어쓴다(취소한 거래가 만료로 바뀌는 등).
  * 잠금 순서가 기존 서비스와 같으므로 교착 위험은 늘지 않는다.
  *
+ * <p>한 건이 실패해도 나머지는 계속 처리하고, 실패한 건은 다음 실행에서 다시 대상이 된다.
+ *
  * <p>실행 간격 사이에 쌓인 양이 많아도 한 번에 {@link #MAX_PER_RUN}건까지만 처리하고,
  * 남은 건은 다음 실행에서 이어서 만료한다.
  */
+@Slf4j
 @Service
 public class RentalExpiryService {
 
@@ -68,11 +72,16 @@ public class RentalExpiryService {
 		List<Long> overdueIds = rentalRepository.findOverdueRequestIds(
 				RentalStatus.REQUESTED, now, PageRequest.of(0, MAX_PER_RUN));
 
-		// 건마다 트랜잭션을 열어 잠금을 짧게 유지한다. 한 건이 실패해도 나머지는 그대로 진행된다.
+		// 건마다 트랜잭션을 열어 잠금을 짧게 유지한다.
 		int expiredCount = 0;
 		for (Long rentalId : overdueIds) {
-			if (Boolean.TRUE.equals(transactionTemplate.execute(status -> expireOne(rentalId, now)))) {
-				expiredCount++;
+			// 한 건이 실패해도 반복문을 멈추지 않는다. 실패한 건은 다음 실행에서 다시 대상이 된다.
+			try {
+				if (Boolean.TRUE.equals(transactionTemplate.execute(status -> expireOne(rentalId, now)))) {
+					expiredCount++;
+				}
+			} catch (RuntimeException exception) {
+				log.warn("신청 만료 실패, 다음 실행에서 재시도: rentalId={}", rentalId, exception);
 			}
 		}
 		return expiredCount;
