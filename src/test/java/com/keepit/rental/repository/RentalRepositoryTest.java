@@ -208,12 +208,12 @@ class RentalRepositoryTest {
 		em.flush();
 		em.clear();
 
-		List<Rental> result = rentalRepository.findAllByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(
+		List<Long> result = rentalRepository.findOverdueRequestIds(
 				RentalStatus.REQUESTED, NOW, PageRequest.of(0, 2));
 
 		// 기한이 오래 지난 두 건만, 아직 남은 신청과 수락된 거래는 빠진다
-		assertThat(result).extracting(Rental::getId).containsExactly(oldest.getId(), older.getId());
-		assertThat(result).extracting(Rental::getId).doesNotContain(justOverdue.getId(), accepted.getId());
+		assertThat(result).containsExactly(oldest.getId(), older.getId());
+		assertThat(result).doesNotContain(justOverdue.getId(), accepted.getId());
 	}
 
 }
