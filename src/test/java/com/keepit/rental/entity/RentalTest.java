@@ -230,22 +230,59 @@ class RentalTest {
 	class 취소와_무효 {
 
 		@Test
-		void 대여자는_수락_전에_취소할_수_있다() {
+		void 대여자는_수락_전에_사유_없이_취소할_수_있다() {
 			Rental rental = requested();
 
-			RentalStatusLog log = rental.cancelByBorrower();
+			RentalStatusLog log = rental.cancel(ActorType.BORROWER, null);
 
 			assertThat(rental.getStatus()).isEqualTo(RentalStatus.CANCELED);
 			assertThat(rental.getCanceledBy()).isEqualTo(ActorType.BORROWER);
+			assertThat(rental.getCancelReason()).isNull();
 			assertThat(log.getActor()).isSameAs(borrower);
+			assertThat(log.getReason()).isNull();
 		}
 
 		@Test
-		void 수락_후에는_대여자_취소를_아직_지원하지_않는다() {
+		void 수락_전에는_주인이_취소할_수_없다() {
+			Rental rental = requested();
+
+			assertError(() -> rental.cancel(ActorType.OWNER, "사정이 생겼어요"), RentalErrorCode.RENTAL_ACCESS_DENIED);
+			assertThat(rental.getStatus()).isEqualTo(RentalStatus.REQUESTED);
+		}
+
+		@ParameterizedTest
+		@EnumSource(value = ActorType.class, names = {"BORROWER", "OWNER"})
+		void 수락_후에는_양쪽_모두_사유를_적어_취소할_수_있다(ActorType actorType) {
 			Rental rental = requested();
 			rental.accept(NOW);
 
-			assertError(rental::cancelByBorrower, RentalErrorCode.INVALID_RENTAL_STATUS);
+			RentalStatusLog log = rental.cancel(actorType, "  사정이 생겼어요 ");
+
+			assertThat(rental.getStatus()).isEqualTo(RentalStatus.CANCELED);
+			assertThat(rental.getCanceledBy()).isEqualTo(actorType);
+			assertThat(rental.getCancelReason()).isEqualTo("사정이 생겼어요");
+			assertThat(log.getFromStatus()).isEqualTo(RentalStatus.ACCEPTED);
+			assertThat(log.getActor()).isSameAs(actorType == ActorType.OWNER ? owner : borrower);
+			assertThat(log.getReason()).isEqualTo("사정이 생겼어요");
+		}
+
+		@Test
+		void 수락_후_취소는_사유가_없으면_할_수_없다() {
+			Rental rental = requested();
+			rental.accept(NOW);
+
+			assertError(() -> rental.cancel(ActorType.BORROWER, " "), RentalErrorCode.CANCEL_REASON_REQUIRED);
+			assertThat(rental.getStatus()).isEqualTo(RentalStatus.ACCEPTED);
+		}
+
+		@Test
+		void 옷을_넘긴_뒤에는_취소할_수_없다() {
+			Rental rental = requested();
+			rental.accept(NOW);
+			rental.handOver(NOW);
+
+			assertError(() -> rental.cancel(ActorType.OWNER, "사정이 생겼어요"), RentalErrorCode.INVALID_RENTAL_STATUS);
+			assertThat(rental.getStatus()).isEqualTo(RentalStatus.HANDED_OVER);
 		}
 
 		@Test

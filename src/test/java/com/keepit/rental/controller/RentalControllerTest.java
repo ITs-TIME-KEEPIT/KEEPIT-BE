@@ -206,11 +206,34 @@ class RentalControllerTest {
 	}
 
 	@Test
-	void 취소는_로그인한_대여자로_요청한다() throws Exception {
+	void 수락_전_취소는_본문_없이_요청할_수_있다() throws Exception {
 		mockMvc.perform(patch("/api/v1/rentals/1/cancel"))
 				.andExpect(status().isOk());
 
-		verify(rentalService).cancel(BORROWER_ID, 1L);
+		verify(rentalService).cancel(BORROWER_ID, 1L, null);
+	}
+
+	@Test
+	void 수락_후_취소는_사유를_넘긴다() throws Exception {
+		loginAs(OWNER_ID);
+		mockMvc.perform(patch("/api/v1/rentals/1/cancel")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"reason":"사정이 생겼어요"}
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.success").value(true));
+
+		verify(rentalService).cancel(OWNER_ID, 1L, "사정이 생겼어요");
+	}
+
+	@Test
+	void 취소_사유가_255자를_넘으면_400() throws Exception {
+		mockMvc.perform(patch("/api/v1/rentals/1/cancel")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"reason\":\"" + "가".repeat(256) + "\"}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.message").value("취소 사유는 255자까지 입력할 수 있습니다."));
 	}
 
 	@Test
