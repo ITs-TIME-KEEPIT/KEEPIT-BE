@@ -230,14 +230,7 @@ public class RentalService {
 	public RentalDetailResponse getDetail(Long userId, Long rentalId) {
 		// 상대 정보를 읽기 전에 거래를 찾고 조회자의 역할과 권한을 확인한다.
 		Rental rental = getRental(rentalId);
-		ActorType viewerRole;
-		if (rental.isOwnedBy(userId)) {
-			viewerRole = ActorType.OWNER;
-		} else if (rental.isBorrowedBy(userId)) {
-			viewerRole = ActorType.BORROWER;
-		} else {
-			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
-		}
+		ActorType viewerRole = actorTypeOf(rental, userId);
 
 		// 조회자의 역할에 맞춰 응답에 담을 상대 회원을 고른다.
 		User counterpart = viewerRole == ActorType.OWNER ? rental.getBorrower() : rental.getOwner();
@@ -252,6 +245,17 @@ public class RentalService {
 		// 상대 카드에 쓰는 사진 URL은 번호 공개 여부와 별개로 채운다.
 		String counterpartProfileImageUrl = profileImageUrl(counterpart);
 		return RentalDetailResponse.of(rental, viewerRole, counterpartPhone, counterpartProfileImageUrl);
+	}
+
+	/** 이 거래에서 사용자의 역할(주인·대여자). 당사자가 아니면 권한 오류를 낸다. */
+	private ActorType actorTypeOf(Rental rental, Long userId) {
+		if (rental.isOwnedBy(userId)) {
+			return ActorType.OWNER;
+		}
+		if (rental.isBorrowedBy(userId)) {
+			return ActorType.BORROWER;
+		}
+		throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 	}
 
 	private String profileImageUrl(User user) {
