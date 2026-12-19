@@ -29,6 +29,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
@@ -191,6 +192,28 @@ class RentalRepositoryTest {
 		assertThat(result).extracting(Rental::getId)
 				.containsExactly(sameTimeLater.getId(), newer.getId(), older.getId());
 		assertThat(Hibernate.isInitialized(result.get(0).getBorrower())).isTrue();
+	}
+
+	@Test
+	void 만료_대상은_기한이_지난_신청만_오래된_순서로_묶음만큼_가져온다() {
+		// 응답 기한은 신청 시각 + 48시간이다.
+		Rental oldest = rental(dress, 20, 21, NOW.minusDays(5));
+		Rental older = rental(jacket, 22, 23, NOW.minusDays(4));
+		Rental justOverdue = rental(dress, 25, 26, NOW.minusDays(3));
+		// 기한이 아직 남은 신청
+		rental(jacket, 27, 28, NOW);
+		// 기한은 지났지만 이미 수락된 거래
+		Rental accepted = rental(dress, 29, 30, NOW.minusDays(5));
+		accepted.accept(NOW.minusDays(5));
+		em.flush();
+		em.clear();
+
+		List<Long> result = rentalRepository.findOverdueRequestIds(
+				RentalStatus.REQUESTED, NOW, PageRequest.of(0, 2));
+
+		// 기한이 오래 지난 두 건만, 아직 남은 신청과 수락된 거래는 빠진다
+		assertThat(result).containsExactly(oldest.getId(), older.getId());
+		assertThat(result).doesNotContain(justOverdue.getId(), accepted.getId());
 	}
 
 }

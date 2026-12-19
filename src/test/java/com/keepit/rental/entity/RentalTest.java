@@ -260,6 +260,27 @@ class RentalTest {
 			assertThat(log.getReason()).isNotBlank();
 		}
 
+		@Test
+		void 만료_처리는_시스템_이력으로_남는다() {
+			Rental rental = requested();
+
+			RentalStatusLog log = rental.expire();
+
+			assertThat(rental.getStatus()).isEqualTo(RentalStatus.EXPIRED);
+			assertThat(log.getFromStatus()).isEqualTo(RentalStatus.REQUESTED);
+			assertThat(log.getActorType()).isEqualTo(ActorType.SYSTEM);
+			assertThat(log.getActor()).isNull();
+			assertThat(log.getReason()).isNotBlank();
+		}
+
+		@Test
+		void 이미_처리된_신청은_만료할_수_없다() {
+			Rental rental = requested();
+			rental.accept(NOW);
+
+			assertError(rental::expire, RentalErrorCode.INVALID_RENTAL_STATUS);
+		}
+
 	}
 
 	@Nested
