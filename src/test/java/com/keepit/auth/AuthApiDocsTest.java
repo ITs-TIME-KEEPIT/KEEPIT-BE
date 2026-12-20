@@ -14,7 +14,7 @@ import com.keepit.global.config.SwaggerConfig;
 import com.keepit.global.response.code.BaseResponseCode;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
-import com.keepit.user.controller.ProfileController;
+import com.keepit.user.controller.UserController;
 import com.keepit.user.service.ProfileService;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest({KakaoLoginController.class, LogoutController.class, ProfileController.class})
+@WebMvcTest({KakaoLoginController.class, LogoutController.class, UserController.class})
 @AutoConfigureMockMvc(addFilters = false)
 @Import({SwaggerConfig.class, SpringDocConfiguration.class, SpringDocConfigProperties.class,
 		SpringDocWebMvcConfiguration.class})

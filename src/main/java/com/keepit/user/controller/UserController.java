@@ -2,7 +2,7 @@ package com.keepit.user.controller;
 
 import com.keepit.auth.dto.LoginResult;
 import com.keepit.global.response.SuccessResponse;
-import com.keepit.user.controller.docs.ProfileApiDocs;
+import com.keepit.user.controller.docs.UserApiDocs;
 import com.keepit.user.dto.MyProfileResponse;
 import com.keepit.user.dto.NicknameAvailabilityResponse;
 import com.keepit.user.dto.UserProfileResponse;
@@ -27,7 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
-public class ProfileController implements ProfileApiDocs {
+public class UserController implements UserApiDocs {
 
 	private final ProfileService profileService;
 

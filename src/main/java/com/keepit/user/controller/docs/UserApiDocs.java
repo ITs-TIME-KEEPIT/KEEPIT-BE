@@ -39,7 +39,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /** 회원 프로필을 등록·조회·수정하는 API의 문서를 모은다. */
 @Tag(name = "Users", description = "회원 프로필")
-public interface ProfileApiDocs {
+public interface UserApiDocs {
 
 	// 공개 조회에는 전역 인증 요구사항을 적용하지 않고 등록 전 확인 절차를 안내한다.
 	@SecurityRequirements()
