@@ -20,7 +20,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class FileDeletionTask extends BaseTimeEntity {
 
-	// 커밋 직후 한 번 시도하고 실패하면 네 번까지 간격을 늘려 다시 시도한다.
+	// 첫 삭제가 실패하면 네 번까지 간격을 늘려 다시 시도한다.
 	private static final List<Integer> RETRY_DELAYS_MINUTES = List.of(10, 20, 40, 80);
 
 	public enum AttemptResult {
@@ -35,7 +35,7 @@ public class FileDeletionTask extends BaseTimeEntity {
 	@Column(name = "image_key", nullable = false, unique = true)
 	private String imageKey;
 
-	// 커밋 직후의 첫 시도를 포함해 지금까지 실패한 횟수를 기록한다.
+	// 실행기 거절은 제외하고 실제 파일 삭제에 실패한 횟수만 기록한다.
 	@Column(name = "attempt_count", nullable = false)
 	private int attemptCount;
 

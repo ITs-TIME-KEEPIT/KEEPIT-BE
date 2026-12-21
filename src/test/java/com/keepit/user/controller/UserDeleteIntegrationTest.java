@@ -1,5 +1,6 @@
 package com.keepit.user.controller;
 
+import static com.keepit.image.FileDeletionTestSupport.awaitFileDeletions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
@@ -43,6 +44,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
@@ -58,6 +60,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -110,6 +113,7 @@ class UserDeleteIntegrationTest {
 	@Autowired private KakaoMemberService members;
 	@Autowired private JdbcTemplate jdbc;
 	@Autowired private DataSource dataSource;
+	@Autowired @Qualifier("fileDeletionExecutor") private Executor fileDeletionExecutor;
 	@Autowired private JsonMapper json;
 	@Autowired private Clock clock;
 	@MockitoBean private KakaoOAuthClient kakao;
@@ -148,6 +152,9 @@ class UserDeleteIntegrationTest {
 
 	@AfterEach
 	void cleanUp() throws Exception {
+		// 요청 검증이 실패해도 삭제가 끝난 뒤에 파일과 스파이를 정리한다.
+		awaitFileDeletions(fileDeletionExecutor);
+
 		// 실패한 요청에서 살아남은 실제 파일과 삭제 대기 행도 테스트가 만든 키로만 정리한다.
 		for (String key : keys) {
 			Files.deleteIfExists(FILES.resolve(key));
@@ -620,6 +627,10 @@ class UserDeleteIntegrationTest {
 				.andExpect(jsonPath("$.message").value("호출에 성공했습니다."))
 				.andExpect(jsonPath("$.data").hasJsonPath())
 				.andExpect(jsonPath("$.data").value(nullValue()));
+
+		// 응답이 먼저 반환될 수 있으므로 삭제 스레드의 파일 처리와 작업 행 커밋까지 기다린다.
+		awaitFileDeletions(fileDeletionExecutor);
+		assertThat(pendingKeys()).isEmpty();
 	}
 
 	private void assertError(String body, int httpStatus, String code, String message) throws Exception {
@@ -653,6 +664,9 @@ class UserDeleteIntegrationTest {
 	}
 
 	private void assertUnchanged(Map<String, Object> before) throws Exception {
+		// 잘못 예약된 삭제가 늦게 실행돼도 롤백 검증을 통과하지 못하게 한다.
+		awaitFileDeletions(fileDeletionExecutor);
+
 		// DB와 실제 파일을 모두 대조한 뒤 로그인 없이 원래 토큰으로 보호된 API를 호출한다.
 		assertThat(snapshot()).isEqualTo(before);
 		assertFilesPresent();
@@ -715,7 +729,7 @@ class UserDeleteIntegrationTest {
 	}
 
 	private String committedStatus() throws Exception {
-		// 요청 스레드에 묶인 JdbcTemplate과 달리 새 연결은 커밋된 상태만 읽는다.
+		// 요청과 삭제 스레드 각각의 트랜잭션 밖에서 커밋된 상태만 읽는다.
 		try (var connection = dataSource.getConnection();
 				var statement = connection.prepareStatement("SELECT status FROM users WHERE id = ?")) {
 			statement.setLong(1, userId);

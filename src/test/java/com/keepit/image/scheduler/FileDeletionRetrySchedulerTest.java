@@ -7,16 +7,21 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import com.keepit.image.config.FileDeletionExecutorConfig;
 import com.keepit.image.config.ImageCleanupSchedulingConfig;
 import com.keepit.image.service.FileDeletionService;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.config.CronTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.scheduling.support.CronExpression;
@@ -29,6 +34,20 @@ class FileDeletionRetrySchedulerTest {
 			.withInitializer(new ConfigDataApplicationContextInitializer())
 			.withUserConfiguration(ImageCleanupSchedulingConfig.class, FileDeletionRetryScheduler.class)
 			.withBean(FileDeletionService.class, () -> mock(FileDeletionService.class));
+
+	@Test
+	@DisplayName("파일 삭제 전용 실행기를 등록해도 기본 실행기와 스케줄러 자동 설정이 유지된다")
+	void keepsDefaultExecutorAndSchedulerWithFileDeletionExecutor() {
+		// 실제 Boot 자동 설정과 전용 실행기를 함께 올려 기본 빈을 대체하지 않는지 확인한다.
+		contextRunner.withPropertyValues("spring.profiles.active=test")
+				.withUserConfiguration(FileDeletionExecutorConfig.class)
+				.withConfiguration(AutoConfigurations.of(TaskExecutionAutoConfiguration.class, TaskSchedulingAutoConfiguration.class))
+				.run(context -> {
+					assertThat(context).hasBean("fileDeletionExecutor").hasBean("applicationTaskExecutor")
+							.hasSingleBean(TaskScheduler.class);
+					assertThat(context.getBean("fileDeletionExecutor")).isNotSameAs(context.getBean("applicationTaskExecutor"));
+				});
+	}
 
 	@Test
 	@DisplayName("기본 설정에서는 매 10분 정각마다 파일 삭제를 재시도한다")

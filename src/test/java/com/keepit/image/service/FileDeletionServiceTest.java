@@ -1,6 +1,9 @@
 package com.keepit.image.service;
 
+import static com.keepit.image.FileDeletionTestSupport.awaitFileDeletions;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -21,7 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +34,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -50,6 +56,8 @@ class FileDeletionServiceTest {
 	private static final LocalDateTime NOW = LocalDateTime.of(2020, 1, 10, 4, 0);
 	private static final Path IMAGE_DIRECTORY = Path.of("build", "local-images");
 
+	@Autowired private FileDeletionService fileDeletionService;
+	@Autowired @Qualifier("fileDeletionExecutor") private Executor fileDeletionExecutor;
 	@Autowired private FileDeletionTaskRepository tasks;
 	@Autowired private PlatformTransactionManager transactionManager;
 	@Autowired private TransactionTemplate transaction;
@@ -61,6 +69,9 @@ class FileDeletionServiceTest {
 
 	@AfterEach
 	void cleanUpAndCheckLogs(CapturedOutput output) throws IOException {
+		// 검증이 도중에 실패해도 삭제 스레드가 파일 정리나 다음 테스트의 스파이와 경합하지 않게 한다.
+		awaitFileDeletions(fileDeletionExecutor);
+
 		// 다른 테스트 파일은 건드리지 않고 이번 테스트에서 생성한 키만 정리한다.
 		for (String key : keys) {
 			jdbc.update("DELETE FROM file_deletion_tasks WHERE image_key = ?", key);
@@ -87,6 +98,7 @@ class FileDeletionServiceTest {
 		});
 
 		// 롤백 후에는 예약도 남지 않고 나중에 재시도를 실행해도 원본 파일을 보존한다.
+		awaitFileDeletions(fileDeletionExecutor);
 		assertNoTask(key);
 		serviceAt(NOW.plusDays(1)).retryDueTasks();
 		assertThat(IMAGE_DIRECTORY.resolve(key)).isRegularFile();
@@ -117,7 +129,73 @@ class FileDeletionServiceTest {
 			verify(uploader, never()).delete(key);
 		});
 
-		// 별도 재시도 호출 없이 커밋 직후에 두 정리가 모두 끝나야 한다.
+		// 스케줄러 도움 없이 비동기 첫 시도에서 두 정리가 모두 끝나야 한다.
+		awaitFileDeletions(fileDeletionExecutor);
+		verify(uploader).delete(key);
+		assertThat(IMAGE_DIRECTORY.resolve(key)).doesNotExist();
+		assertNoTask(key);
+	}
+
+	@Test
+	@DisplayName("커밋 후 첫 파일 삭제가 지연돼도 등록 요청은 삭제를 기다리지 않고 끝난다")
+	void registrationReturnsWhileFirstDeletionIsBlocked() throws Exception {
+		// 실제 파일 삭제 직전에 멈춰 요청이 먼저 끝나는지 확인한다.
+		String key = upload();
+		var deleting = new CountDownLatch(1);
+		var release = new CountDownLatch(1);
+		doAnswer(invocation -> {
+			deleting.countDown();
+			assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
+			return invocation.callRealMethod();
+		}).when(uploader).delete(key);
+
+		var executor = Executors.newSingleThreadExecutor();
+		try {
+			// 커밋 콜백까지 반환해야 요청 스레드가 원래 트랜잭션의 연결을 반납할 수 있다.
+			var request = executor.submit(() -> transaction.executeWithoutResult(status ->
+					fileDeletionService.register(List.of(key))));
+			assertThat(deleting.await(10, TimeUnit.SECONDS)).as("첫 파일 삭제 진입").isTrue();
+			request.get(3, TimeUnit.SECONDS);
+			assertThat(IMAGE_DIRECTORY.resolve(key)).isRegularFile();
+
+			// 스케줄러를 호출하지 않아도 첫 시도에서 파일과 작업 행이 모두 사라져야 한다.
+			release.countDown();
+			await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
+				assertThat(IMAGE_DIRECTORY.resolve(key)).doesNotExist();
+				assertNoTask(key);
+			});
+		} finally {
+			// 요청이 시간 안에 끝나지 않아도 삭제를 풀고 요청 스레드를 정리한다.
+			release.countDown();
+			executor.shutdown();
+			if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+				executor.shutdownNow();
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("첫 삭제 실행이 거절돼도 등록은 성공하고 다음 재시도에서 파일과 작업을 지운다")
+	void retriesCommittedTaskAfterExecutorRejection(CapturedOutput output) {
+		// 큐가 가득 찬 상황을 재현하고 예외에 담긴 파일 키가 로그에 노출되지 않는지 확인한다.
+		String key = upload();
+		var service = serviceAt(NOW, command -> {
+			throw new RejectedExecutionException("거절된 파일 " + key);
+		});
+		assertThatCode(() -> transaction.executeWithoutResult(status -> service.register(List.of(key))))
+				.doesNotThrowAnyException();
+		assertThat(output.getAll()).contains("taskCount=1").doesNotContain("거절된 파일", key);
+
+		// 거절은 삭제 실패로 세지 않으며 파일과 즉시 실행 가능한 작업이 그대로 남아야 한다.
+		verify(uploader, never()).delete(key);
+		assertThat(IMAGE_DIRECTORY.resolve(key)).isRegularFile();
+		FileDeletionTask pending = task(key);
+		assertThat(pending.getAttemptCount()).isZero();
+		assertThat(pending.getNextAttemptAt()).isEqualTo(NOW);
+		assertThat(pending.getStoppedAt()).isNull();
+
+		// 스케줄러 경로는 거절한 실행기에 의존하지 않고 동기로 처리한다.
+		service.retryDueTasks();
 		verify(uploader).delete(key);
 		assertThat(IMAGE_DIRECTORY.resolve(key)).doesNotExist();
 		assertNoTask(key);
@@ -318,9 +396,14 @@ class FileDeletionServiceTest {
 	}
 
 	private FileDeletionService serviceAt(LocalDateTime now) {
+		// 고정 시각을 쓰는 테스트도 실제 전용 실행기에서 첫 삭제를 처리한다.
+		return serviceAt(now, fileDeletionExecutor);
+	}
+
+	private FileDeletionService serviceAt(LocalDateTime now, Executor executor) {
 		// 실제로 기다리지 않고 서울 시간 기준의 각 실행 시각을 고정한다.
 		Clock clock = Clock.fixed(now.atZone(ClockConfig.SEOUL).toInstant(), ClockConfig.SEOUL);
-		return new FileDeletionService(tasks, uploader, transactionManager, clock);
+		return new FileDeletionService(tasks, uploader, transactionManager, clock, executor);
 	}
 
 	private String upload() {
@@ -332,7 +415,9 @@ class FileDeletionServiceTest {
 	}
 
 	private void commitDeletion(String... imageKeys) {
+		// 비동기 첫 시도가 끝난 뒤에만 파일과 재시도 시각을 검증한다.
 		transaction.executeWithoutResult(status -> serviceAt(NOW).register(List.of(imageKeys)));
+		awaitFileDeletions(fileDeletionExecutor);
 	}
 
 	private Long savePending(String key, LocalDateTime due) {

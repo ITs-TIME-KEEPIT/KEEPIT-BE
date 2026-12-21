@@ -1,5 +1,6 @@
 package com.keepit.user.service;
 
+import static com.keepit.image.FileDeletionTestSupport.awaitFileDeletions;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -50,6 +51,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -60,6 +62,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -83,6 +86,7 @@ class UserDeleteConcurrencyTest {
 	private static final UserDeleteRequest NO_REASON = new UserDeleteRequest(null, null);
 
 	@Autowired private UserDeleteService userDeleteService;
+	@Autowired @Qualifier("fileDeletionExecutor") private Executor fileDeletionExecutor;
 	@Autowired private RentalService rentalService;
 	@Autowired private ClothingService clothingService;
 	@Autowired private ImageService imageService;
@@ -140,6 +144,9 @@ class UserDeleteConcurrencyTest {
 			assertThat(workers.awaitTermination(TIMEOUT, SECONDS)).isTrue();
 		}
 		try {
+			// 요청 스레드가 제출한 삭제까지 마친 뒤 테스트 데이터와 저장소 모의를 정리한다.
+			awaitFileDeletions(fileDeletionExecutor);
+
 			// 모든 경합에서 탈퇴한 회원이 참여한 진행 중 거래는 없어야 한다.
 			tx.executeWithoutResult(status -> {
 				for (Long id : memberIds) {
@@ -545,7 +552,12 @@ class UserDeleteConcurrencyTest {
 			assertThat(jdbc.queryForList("SELECT id FROM clothes WHERE owner_id = ?", owner.id())).isEmpty();
 			assertThat(jdbc.queryForList("SELECT id FROM images WHERE uploader_id = ?", owner.id())).isEmpty();
 		});
+		// 탈퇴가 커밋된 뒤 별도 스레드에서 파일과 작업 행까지 지워야 한다.
+		awaitFileDeletions(fileDeletionExecutor);
 		assertThat(remainingFiles).isEmpty();
+		for (String key : uploaded) {
+			assertThat(jdbc.queryForList("SELECT id FROM file_deletion_tasks WHERE image_key = ?", key)).isEmpty();
+		}
 	}
 
 	private Member member(long kakaoId, String nickname) {

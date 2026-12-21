@@ -1,5 +1,6 @@
 package com.keepit.auth;
 
+import static com.keepit.image.FileDeletionTestSupport.awaitFileDeletions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
@@ -54,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -63,6 +65,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -102,6 +105,7 @@ class KakaoFlowIntegrationTest {
 	@Autowired KakaoMemberService members;
 	@Autowired LogoutController logoutController;
 	@Autowired UserDeleteController userDeleteController;
+	@Autowired @Qualifier("fileDeletionExecutor") Executor fileDeletionExecutor;
 	@Autowired GlobalExceptionHandler exceptionHandler;
 	@MockitoBean KakaoOAuthClient kakao;
 	@Autowired JsonMapper json;
@@ -400,6 +404,8 @@ class KakaoFlowIntegrationTest {
 				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
 		verify(tokens).deleteSessionByUserIdAndId(userId, sessionId);
 		verify(kakao, never()).unlink(anyLong());
+		// 잘못 제출된 삭제가 남아 있어도 세션 실패 직후의 미호출 검증을 통과하지 않게 한다.
+		awaitFileDeletions(fileDeletionExecutor);
 		verify(uploader, never()).delete(any());
 		assertThat(jdbc.queryForMap("SELECT * FROM users WHERE id = ?", userId)).isEqualTo(before);
 		assertThat(jdbc.queryForMap("SELECT * FROM refresh_tokens WHERE user_id = ?", userId)).isEqualTo(session);

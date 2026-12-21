@@ -10,7 +10,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -30,14 +33,17 @@ public class FileDeletionService {
 	private final FileUploader uploader;
 	private final TransactionTemplate taskTransaction;
 	private final Clock clock;
+	private final Executor fileDeletionExecutor;
 
 	public FileDeletionService(FileDeletionTaskRepository tasks, FileUploader uploader,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			PlatformTransactionManager transactionManager, Clock clock,
+			@Qualifier("fileDeletionExecutor") Executor fileDeletionExecutor) {
 		this.tasks = tasks;
 		this.uploader = uploader;
 		this.clock = clock;
+		this.fileDeletionExecutor = fileDeletionExecutor;
 
-		// afterCommit 시점에도 원래 트랜잭션의 자원이 남아 있으므로 작업마다 새 트랜잭션을 연다.
+		// 첫 시도와 재시도 모두 한 파일의 실패가 다른 파일에 영향을 주지 않도록 트랜잭션을 분리한다.
 		this.taskTransaction = new TransactionTemplate(transactionManager);
 		this.taskTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		this.taskTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -63,8 +69,13 @@ public class FileDeletionService {
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				// 원래 트랜잭션의 커밋이 확정된 뒤 첫 삭제를 시도한다.
-				processTasks(ids, now);
+				// 요청 스레드가 원래 DB 연결을 반납할 수 있도록 첫 삭제는 전용 스레드에 맡긴다.
+				try {
+					fileDeletionExecutor.execute(() -> processTasks(ids, now));
+				} catch (RejectedExecutionException exception) {
+					// 이미 커밋된 작업은 스케줄러가 처리하므로 파일 키와 예외 원문 없이 건수만 남긴다.
+					log.warn("파일 삭제 실행 거절, 다음 실행에서 재시도: taskCount={}", ids.size());
+				}
 			}
 		});
 	}
