@@ -28,6 +28,7 @@ import com.keepit.global.oauth.kakao.dto.KakaoTokenInfo;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
+import com.keepit.user.fixture.DeletedUserFixture;
 import com.keepit.user.repository.RefreshTokenRepository;
 import com.keepit.user.repository.UserRepository;
 import java.time.LocalDateTime;
@@ -476,7 +477,9 @@ class KakaoFlowIntegrationTest {
 				.andExpect(jsonPath("$.data.refreshToken").isString());
 		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", user.getId());
 		login(24102).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_403_1"));
-		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", user.getId());
+
+		// 탈퇴로 카카오 ID가 해제되면 같은 계정으로 다시 로그인할 때 프로필 등록이 필요하다.
+		DeletedUserFixture.markDeleted(jdbc, user.getId());
 		login(24102).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PROFILE_REQUIRED"));
 	}
 
@@ -676,7 +679,7 @@ class KakaoFlowIntegrationTest {
 		mvc.perform(invalidAgreementProfileRequest().header("Authorization", bearer)
 				.param("nickname", "동의우선순위").param("phone", "01012345678"))
 				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_403_1"));
-		jdbc.update("UPDATE users SET status='DELETED', deleted_at=NOW(6) WHERE id=?", userId);
+		DeletedUserFixture.markDeleted(jdbc, userId);
 		mvc.perform(invalidAgreementProfileRequest().header("Authorization", bearer)
 				.param("nickname", "동의우선순위").param("phone", "01012345678"))
 				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_2"));
@@ -751,14 +754,21 @@ class KakaoFlowIntegrationTest {
 	void signupCredentialCanOnlyFinishTheSameRegistration() throws Exception {
 		User user = users.saveAndFlush(User.builder().kakaoId("24111").build());
 		String old = members.login("24111").signupToken();
-		jdbc.update("UPDATE users SET status='DELETED', deleted_at=NOW(6), delete_reason='탈퇴' WHERE id=?", user.getId());
-		// 동의가 유효해도 탈퇴 전 토큰은 쓸 수 없고 새로 발급한 토큰만 복구할 수 있다.
+		DeletedUserFixture.markDeleted(jdbc, user.getId());
+
+		// 동의가 유효해도 탈퇴 전 가입 토큰으로는 등록을 마칠 수 없다.
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + old)
-				.param("nickname", "복구").param("phone", "01012345678")).andExpect(status().isUnauthorized());
+				.param("nickname", "새등록").param("phone", "01012345678")).andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("AUTH_401_2"));
+
+		// 같은 카카오 계정으로 받은 새 토큰은 새 회원의 프로필만 완성한다.
 		String fresh = members.login("24111").signupToken();
+		Long newUserId = jwt.getMemberId(fresh);
+		assertThat(newUserId).isNotEqualTo(user.getId());
 		mvc.perform(agreedProfileRequest().header("Authorization", "Bearer " + fresh)
-				.param("nickname", "복구").param("phone", "01012345678")).andExpect(status().isOk());
-		assertThat(users.findById(user.getId()).orElseThrow().getDeletedAt()).isNull();
+				.param("nickname", "새등록").param("phone", "01012345678")).andExpect(status().isOk());
+		assertThat(users.findById(newUserId).orElseThrow().isProfileComplete()).isTrue();
+		assertThat(users.findById(user.getId()).orElseThrow().getDeletedAt()).isNotNull();
 	}
 
 	@Test
@@ -960,18 +970,16 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
-	void deletedAndSuspendedMembersKeepNicknamesUnavailable() throws Exception {
+	void onlyDeletedMembersReleaseTheirNicknames() throws Exception {
 		// 닉네임을 등록한 회원을 각각 탈퇴와 정지 상태로 바꾼다.
 		User deleted = users.saveAndFlush(User.builder().kakaoId("24292").nickname("탈퇴71").build());
 		User suspended = users.saveAndFlush(User.builder().kakaoId("24293").nickname("정지71").build());
-		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", deleted.getId());
+		DeletedUserFixture.markDeleted(jdbc, deleted.getId());
 		jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", suspended.getId());
 
-		// 두 회원의 닉네임이 계속 사용 중으로 조회되는지 확인한다.
-		for (String nickname : List.of("탈퇴71", "정지71")) {
-			availability(nickname).andExpect(status().isOk())
-					.andExpect(jsonPath("$.data.available").value(false));
-		}
+		// 탈퇴 회원의 닉네임만 즉시 사용 가능해진다.
+		availability("탈퇴71").andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(true));
+		availability("정지71").andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(false));
 	}
 
 	private ResultActions availability(String nickname) throws Exception {
@@ -1015,13 +1023,18 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
-	void withdrawnMemberReservesNicknameUntilChoosingAnotherOne() throws Exception {
+	void anotherMemberCanClaimReleasedNicknameBeforeRejoining() throws Exception {
+		// 공백을 뺀 닉네임은 기존 회원이 탈퇴하기 전까지 중복이다.
 		User previous = users.saveAndFlush(User.builder().kakaoId("24142").nickname("  Olive ").phone("01000000000").build());
-		jdbc.update("UPDATE users SET status='DELETED' WHERE id=?", previous.getId());
 		String pending = members.login("24143").signupToken();
 		register(pending, "Olive").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_2"));
-		register(members.login("24142").signupToken(), "Lemon").andExpect(status().isOk());
+
+		// 탈퇴 직후 다른 회원이 먼저 등록하면 재가입 회원도 새 닉네임을 골라야 한다.
+		DeletedUserFixture.markDeleted(jdbc, previous.getId());
 		register(pending, "Olive").andExpect(status().isOk());
+		String rejoining = members.login("24142").signupToken();
+		register(rejoining, "Olive").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUTH_409_2"));
+		register(rejoining, "Lemon").andExpect(status().isOk());
 	}
 
 	private ResultActions register(String token, String nickname) throws Exception {
@@ -1077,7 +1090,7 @@ class KakaoFlowIntegrationTest {
 		user.recordRequiredAgreements(previousAgreement);
 		users.saveAndFlush(user);
 		String beforeDeletion = members.login("24132").accessToken();
-		var previousSession = tokens.findByUserId(user.getId()).orElseThrow();
+		assertThat(tokens.findByUserId(user.getId())).isPresent();
 
 		// 세션 식별자가 없는 구형 토큰이 거절되는 상태에서 회원을 탈퇴 처리한다.
 		var secret = io.jsonwebtoken.security.Keys.hmacShaKeyFor("test-secret-key-must-be-at-least-32-bytes-long!!"
@@ -1086,33 +1099,41 @@ class KakaoFlowIntegrationTest {
 				.claim("role", "USER").expiration(new java.util.Date(System.currentTimeMillis() + 60000))
 				.signWith(secret).compact();
 		mvc.perform(get("/api/v1/clothes").header("Authorization", "Bearer " + legacyAccess)).andExpect(status().isUnauthorized());
-		jdbc.update("UPDATE users SET status='DELETED',deleted_at=NOW(6) WHERE id=?", user.getId());
-		var restore = members.login("24132");
-		String bearer = "Bearer " + restore.signupToken();
+		DeletedUserFixture.markDeleted(jdbc, user.getId());
 
-		// 한 동의가 거부되면 탈퇴 상태, 이전 동의 시각, 기존 세션 행을 유지한다.
+		// 재가입용 토큰이 새 회원을 가리키며 옛 기기 세션은 사라졌는지 확인한다.
+		String signup = members.login("24132").signupToken();
+		Long newUserId = jwt.getMemberId(signup);
+		assertThat(newUserId).isNotEqualTo(user.getId());
+		assertThat(tokens.findByUserId(user.getId())).isEmpty();
+		String bearer = "Bearer " + signup;
+
+		// 동의가 부족하면 옛 회원은 탈퇴 상태이고 새 회원에게도 동의와 세션이 생기지 않는다.
 		mvc.perform(multipart(PROFILE).header("Authorization", bearer)
 				.param("nickname", "재가입").param("phone", "01077778888")
 				.param("termsAgreed", "false").param("privacyAgreed", "true"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_5"));
 		User stillDeleted = users.findById(user.getId()).orElseThrow();
 		assertThat(stillDeleted.getStatus()).isEqualTo(UserStatus.DELETED);
-		assertThat(stillDeleted.getTermsAgreedAt()).isEqualTo(previousAgreement);
-		assertThat(stillDeleted.getPrivacyAgreedAt()).isEqualTo(previousAgreement);
-		var unchangedSession = tokens.findByUserId(user.getId()).orElseThrow();
-		assertThat(unchangedSession.getId()).isEqualTo(previousSession.getId());
-		assertThat(unchangedSession.getTokenHash()).isEqualTo(previousSession.getTokenHash());
+		assertThat(stillDeleted.getTermsAgreedAt()).isNull();
+		assertThat(stillDeleted.getPrivacyAgreedAt()).isNull();
+		User pending = users.findById(newUserId).orElseThrow();
+		assertThat(pending.getTermsAgreedAt()).isNull();
+		assertThat(pending.getPrivacyAgreedAt()).isNull();
+		assertThat(tokens.findByUserId(newUserId)).isEmpty();
 
-		// 두 동의를 다시 보내면 같은 등록 토큰으로 계정을 복구하고 두 시각을 새로 기록한다.
-		var restored = mvc.perform(agreedProfileRequest().header("Authorization", bearer)
+		// 같은 등록 토큰으로 두 동의를 보내면 새 회원에게만 동의 시각을 기록한다.
+		var registered = mvc.perform(agreedProfileRequest().header("Authorization", bearer)
 				.param("nickname", "재가입").param("phone", "01077778888")).andExpect(status().isOk())
 				.andReturn().getResponse();
-		User rejoined = users.findById(user.getId()).orElseThrow();
+		User rejoined = users.findById(newUserId).orElseThrow();
 		assertThat(rejoined.getStatus()).isEqualTo(UserStatus.ACTIVE);
 		assertThat(rejoined.getTermsAgreedAt()).isAfter(previousAgreement).isEqualTo(rejoined.getPrivacyAgreedAt());
+		assertThat(users.findById(user.getId()).orElseThrow().getStatus()).isEqualTo(UserStatus.DELETED);
+		assertThat(tokens.findByUserId(user.getId())).isEmpty();
 
 		// 이전 기기의 액세스 토큰은 계속 거절되고 재가입에서 받은 토큰만 사용할 수 있다.
-		String newAccess = json.readTree(restored.getContentAsByteArray()).get("data").get("accessToken").asString();
+		String newAccess = json.readTree(registered.getContentAsByteArray()).get("data").get("accessToken").asString();
 		mvc.perform(get("/api/v1/clothes").header("Authorization", "Bearer " + beforeDeletion))
 				.andExpect(status().isUnauthorized());
 		mvc.perform(get("/api/v1/clothes").header("Authorization", "Bearer " + legacyAccess)).andExpect(status().isUnauthorized());

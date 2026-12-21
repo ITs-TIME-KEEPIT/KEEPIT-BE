@@ -22,7 +22,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * 회원. 탈퇴 후 같은 카카오 계정으로 재가입하면 기존 row를 재사용한다 (kakao_id UNIQUE).
+ * 회원. 탈퇴 후에도 거래 이력이 참조하는 회원 ID는 유지한다.
  */
 @Getter
 @Entity
@@ -34,7 +34,8 @@ public class User extends BaseTimeEntity {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(name = "kakao_id", nullable = false, unique = true, length = 64)
+	// 탈퇴 회원만 카카오 ID를 지울 수 있도록 상태별 필수 여부는 DB에서 검사한다.
+	@Column(name = "kakao_id", unique = true, length = 64)
 	private String kakaoId;
 
 	@Column(length = 20)

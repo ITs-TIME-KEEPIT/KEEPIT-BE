@@ -37,6 +37,7 @@ import com.keepit.rental.repository.RentalStatusLogRepository;
 import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
+import com.keepit.user.fixture.DeletedUserFixture;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -706,9 +707,10 @@ class RentalServiceTest {
 
 		@Test
 		void 탈퇴한_상대의_번호는_진행_중과_완료_직후에도_숨긴다() {
-			// 기존 번호를 보존한 대여자의 회원 상태만 탈퇴로 설정한다.
+			// 수락 직후 공개되던 번호가 대여자 탈퇴 후에는 보이지 않는지 비교한다.
 			Rental rental = givenAcceptedRental();
-			ReflectionTestUtils.setField(borrower, "status", UserStatus.DELETED);
+			assertThat(rentalService.getDetail(1L, 1L).counterpartPhone()).isEqualTo(BORROWER_PHONE);
+			ReflectionTestUtils.setField(rental, "borrower", DeletedUserFixture.deletedUser(borrower.getId(), NOW));
 
 			// 거래 상태상 공개 가능한 수락 시점과 완료 직후 모두 번호는 숨긴다.
 			assertThat(rentalService.getDetail(1L, 1L).counterpartPhone()).isNull();
