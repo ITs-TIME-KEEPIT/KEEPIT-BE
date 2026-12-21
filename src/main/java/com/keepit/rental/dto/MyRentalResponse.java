@@ -34,7 +34,7 @@ public record MyRentalResponse(
 		TradeMethod tradeMethod,
 		@Schema(description = "거래 상대 id. 빌린 옷이면 옷 주인, 빌려준 옷이면 대여자", example = "2")
 		Long counterpartId,
-		@Schema(description = "거래 상대 닉네임", example = "대여자")
+		@Schema(description = "거래 상대 닉네임. 상대가 탈퇴한 회원이면 `탈퇴한 회원`으로 표시한다.", example = "대여자")
 		String counterpartNickname,
 		@Schema(description = "신청 일시", example = "2026-11-18T10:00:00")
 		LocalDateTime requestedAt,
@@ -43,6 +43,7 @@ public record MyRentalResponse(
 ) {
 
 	public static MyRentalResponse of(Rental rental, MyRentalRole role, String thumbnailUrl) {
+		// 조회 탭에 맞는 상대의 ID는 유지하고 닉네임에만 탈퇴 표시를 적용한다.
 		User counterpart = role == MyRentalRole.BORROWER ? rental.getOwner() : rental.getBorrower();
 		return new MyRentalResponse(
 				rental.getId(),
@@ -55,7 +56,7 @@ public record MyRentalResponse(
 				rental.getEndDate(),
 				rental.getTradeMethod(),
 				counterpart.getId(),
-				counterpart.getNickname(),
+				RentalMemberDisplay.nickname(counterpart),
 				rental.getRequestedAt(),
 				rental.getExpiresAt());
 	}

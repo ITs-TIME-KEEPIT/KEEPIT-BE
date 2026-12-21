@@ -22,9 +22,9 @@ public record ReceivedRentalRequestResponse(
 		String clothingTitle,
 		@Schema(description = "신청자 id", example = "2")
 		Long borrowerId,
-		@Schema(description = "신청자 닉네임", example = "대여자")
+		@Schema(description = "신청자 닉네임. 신청자가 탈퇴한 회원이면 `탈퇴한 회원`으로 표시한다.", example = "대여자")
 		String borrowerNickname,
-		@Schema(description = "신청자 프로필 사진 key. 없으면 null")
+		@Schema(description = "신청자 프로필 사진 키. 신청자가 탈퇴했거나 사진이 없으면 null이다.")
 		String borrowerProfileImageKey,
 		@Schema(description = "받는 날", example = "2026-11-20")
 		LocalDate startDate,
@@ -39,14 +39,15 @@ public record ReceivedRentalRequestResponse(
 ) {
 
 	public static ReceivedRentalRequestResponse from(Rental rental) {
+		// 신청 이력에는 신청자 ID를 남기고 현재 회원 상태에 맞춰 닉네임과 사진 키를 표시한다.
 		return new ReceivedRentalRequestResponse(
 				rental.getId(),
 				rental.getStatus(),
 				rental.getClothing().getId(),
 				rental.getClothing().getTitle(),
 				rental.getBorrower().getId(),
-				rental.getBorrower().getNickname(),
-				rental.getBorrower().getProfileImageKey(),
+				RentalMemberDisplay.nickname(rental.getBorrower()),
+				RentalMemberDisplay.profileImageKey(rental.getBorrower()),
 				rental.getStartDate(),
 				rental.getEndDate(),
 				rental.getTradeMethod(),

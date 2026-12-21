@@ -33,6 +33,9 @@ public class ImageService {
 	 */
 	@Transactional
 	public ImageUploadResponse upload(Long uploaderId, MultipartFile file, OffsetDateTime deviceTakenAt) {
+		// 회원 잠금을 기다리는 동안 탈퇴하거나 정지됐으면 파일을 저장하기 전에 거절한다.
+		imageRepository.lockActiveUploader(uploaderId);
+
 		LocalDateTime serverReceivedAt = LocalDateTime.now(clock);
 		// 검증된 파일을 저장하고 옷 등록 때 연결할 이미지 행을 만든다.
 		String key = storage.store(file, CLOTHES_DIRECTORY);

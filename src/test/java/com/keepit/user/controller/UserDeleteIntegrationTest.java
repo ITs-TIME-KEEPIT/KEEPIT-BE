@@ -3,6 +3,7 @@ package com.keepit.user.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -17,13 +18,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 import com.keepit.TestcontainersConfiguration;
 import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.clothing.repository.ClothingRepository;
+import com.keepit.global.exception.GlobalExceptionHandler;
 import com.keepit.global.oauth.kakao.KakaoOAuthClient;
 import com.keepit.global.oauth.kakao.KakaoUnlinkResult;
 import com.keepit.global.s3.LocalFileUploader;
+import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserRole;
 import com.keepit.user.repository.UserRepository;
@@ -65,6 +69,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockPart;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.security.web.method.annotation.CurrentSecurityContextArgumentResolver;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -93,6 +102,9 @@ class UserDeleteIntegrationTest {
 	private static final Path FILES = Path.of("build", "local-images");
 
 	@Autowired private MockMvc mvc;
+	@Autowired private UserController userController;
+	@Autowired private GlobalExceptionHandler exceptionHandler;
+	@Autowired private JwtTokenProvider jwt;
 	@Autowired private UserRepository users;
 	@Autowired private KakaoMemberService members;
 	@Autowired private JdbcTemplate jdbc;
@@ -201,6 +213,7 @@ class UserDeleteIntegrationTest {
 	@ValueSource(strings = {"{}", "{\"reasonCode\":null,\"reasonDetail\":null}", "{\"reasonDetail\":\"무시할 사유\"}"})
 	@DisplayName("사유가 없으면 탈퇴에 성공하고 사유 행을 만들지 않는다")
 	void acceptsNoReason(String body) throws Exception {
+		// 사유 없이 탈퇴하면 별도의 사유 기록도 생기지 않아야 한다.
 		assertSuccess(body);
 		assertThat(reasonsSinceRequest()).isEmpty();
 	}
@@ -209,6 +222,7 @@ class UserDeleteIntegrationTest {
 	@ValueSource(strings = {"UNKNOWN", "etc", "", "  ", " ETC "})
 	@DisplayName("정의되지 않았거나 형식이 다른 코드는 USER_400_2로 거절한다")
 	void rejectsInvalidReasonCode(String code) throws Exception {
+		// 정의된 코드와 정확히 일치하지 않는 값은 탈퇴 처리 전에 거절한다.
 		assertInvalid(json.writeValueAsString(Map.of("reasonCode", code)));
 	}
 
@@ -216,6 +230,7 @@ class UserDeleteIntegrationTest {
 	@ValueSource(strings = {"옷", "👕"})
 	@DisplayName("기타 입력이 한글이나 이모지 501자이면 USER_400_2로 거절한다")
 	void rejectsOverlongReason(String character) throws Exception {
+		// 문자 종류와 관계없이 코드포인트 기준으로 한 글자 초과한 입력을 보낸다.
 		assertInvalid(json.writeValueAsString(Map.of("reasonCode", "ETC", "reasonDetail", character.repeat(501))));
 	}
 
@@ -224,6 +239,7 @@ class UserDeleteIntegrationTest {
 	@ValueSource(strings = {"{\"reasonCode\":"})
 	@DisplayName("본문 누락과 깨진 JSON은 GLOBAL_400_2로 거절한다")
 	void rejectsMissingOrMalformedBody(String body) throws Exception {
+		// 본문을 읽을 수 없으면 사유 검증이나 카카오 호출 전에 공통 오류를 반환한다.
 		assertError(body, 400, "GLOBAL_400_2", "HTTP 요청 바디 형식이 올바르지 않습니다.");
 		verifyNoInteractions(kakao);
 		assertThat(reasonsSinceRequest()).isEmpty();
@@ -278,6 +294,7 @@ class UserDeleteIntegrationTest {
 	@Test
 	@DisplayName("탈퇴 직후 다른 회원이 기존 닉네임을 프로필 수정으로 사용할 수 있다")
 	void releasesNicknameImmediately() throws Exception {
+		// 탈퇴가 커밋되자마자 다른 회원이 반납된 닉네임을 쓸 수 있는지 확인한다.
 		String otherToken = members.login(Long.toString(KAKAO_ID + 1)).accessToken();
 		assertSuccess("{}");
 		mvc.perform(multipart(HttpMethod.PATCH, "/api/v1/users/me")
@@ -287,11 +304,149 @@ class UserDeleteIntegrationTest {
 		assertThat(users.findById(otherId).orElseThrow().getNickname()).isEqualTo(NICKNAME);
 	}
 
+	@ParameterizedTest(name = "조회자 {0}")
+	@ValueSource(strings = {"BORROWER", "OWNER"})
+	@DisplayName("거래 목록은 탈퇴한 상대의 ID와 옷 정보를 유지하고 닉네임만 대체한다")
+	void showsDeletedCounterpartInRentalHistory(String viewerRole) throws Exception {
+		// 주인이 탈퇴하면 옷은 숨겨져도 완료 거래의 제목과 대표 사진은 보존된다.
+		boolean ownerLeaves = viewerRole.equals("BORROWER");
+		Long ownerId = ownerLeaves ? userId : otherId;
+		Long clothingId = clothing(ownerId);
+		String thumbnailKey = ownerLeaves ? clothingPhoto(clothingId) : null;
+		Long rentalId = rental(clothingId, ownerId, ownerLeaves ? otherId : userId, "COMPLETED");
+		assertSuccess("{}");
+
+		// 남은 회원이 해당 탭에서 보는 거래 상대는 탈퇴 전과 같은 회원 ID다.
+		String bearer = "Bearer " + members.login(Long.toString(KAKAO_ID + 1)).accessToken();
+		ResultActions history = mvc.perform(get("/api/v1/users/me/rentals").param("role", viewerRole)
+						.header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+				.andExpect(jsonPath("$.data[0].rentalId").value(rentalId.intValue()))
+				.andExpect(jsonPath("$.data[0].clothingId").value(clothingId.intValue()))
+				.andExpect(jsonPath("$.data[0].clothingTitle").value("셔츠"))
+				.andExpect(jsonPath("$.data[0].counterpartId").value(userId.intValue()));
+		if (ownerLeaves) {
+			history.andExpect(jsonPath("$.data[0].thumbnailUrl").value("/local-images/" + thumbnailKey));
+		}
+		history.andExpect(jsonPath("$.data[0].counterpartNickname").value("탈퇴한 회원"));
+	}
+
+	@ParameterizedTest(name = "탈퇴자 {0}")
+	@ValueSource(strings = {"OWNER", "BORROWER"})
+	@DisplayName("완료 후 7일 안에 탈퇴해도 상세에서 탈퇴한 쪽만 표시를 바꾸고 연락처와 사진을 숨긴다")
+	void showsDeletedParticipantInRentalDetail(String departingRole) throws Exception {
+		// 어제 완료한 거래의 연락처 공개 기한을 채워 탈퇴 전에는 실제 번호와 사진이 보이게 한다.
+		boolean ownerLeaves = departingRole.equals("OWNER");
+		Long ownerId = ownerLeaves ? userId : otherId;
+		Long borrowerId = ownerLeaves ? otherId : userId;
+		Long rentalId = rental(clothing(ownerId), ownerId, borrowerId, "COMPLETED");
+		jdbc.update("UPDATE rentals SET phone_hidden_at = completed_at + INTERVAL 7 DAY WHERE id = ?", rentalId);
+		String bearer = "Bearer " + members.login(Long.toString(KAKAO_ID + 1)).accessToken();
+		mvc.perform(get("/api/v1/rentals/{id}", rentalId).header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.counterpartPhone").value(PHONE))
+				.andExpect(jsonPath("$.data.counterpartProfileImageUrl").value("/local-images/" + profileKey));
+
+		// 탈퇴 후에도 두 회원의 ID와 조회자 닉네임은 그대로이고 상대 정보만 바뀐다.
+		assertSuccess("{}");
+		mvc.perform(get("/api/v1/rentals/{id}", rentalId).header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.ownerId").value(ownerId.intValue()))
+				.andExpect(jsonPath("$.data.borrowerId").value(borrowerId.intValue()))
+				.andExpect(jsonPath("$.data.counterpartPhone").value(nullValue()))
+				.andExpect(jsonPath("$.data.counterpartProfileImageUrl").value(nullValue()))
+				.andExpectAll(jsonPath("$.data.ownerNickname").value(ownerLeaves ? "탈퇴한 회원" : "탈퇴상대회원"),
+						jsonPath("$.data.borrowerNickname").value(ownerLeaves ? "탈퇴상대회원" : "탈퇴한 회원"));
+	}
+
+	@Test
+	@DisplayName("받은 신청에서 탈퇴로 취소된 대여자의 ID는 유지하고 닉네임을 대체하며 사진 키는 지운다")
+	void showsDeletedBorrowerInCanceledRequest() throws Exception {
+		// 받은 신청에는 대여자 정보만 나온다. 대여자가 탈퇴하면 기한 안의 신청은 취소 이력으로 남는다.
+		Long rentalId = rental(clothing(otherId), otherId, userId, "REQUESTED");
+		String bearer = "Bearer " + members.login(Long.toString(KAKAO_ID + 1)).accessToken();
+		mvc.perform(get("/api/v1/users/me/rental-requests").header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data[0].status").value("REQUESTED"))
+				.andExpect(jsonPath("$.data[0].borrowerNickname").value(NICKNAME))
+				.andExpect(jsonPath("$.data[0].borrowerProfileImageKey").value(profileKey));
+
+		// 탈퇴 API가 신청을 종료한 뒤 같은 신청을 주인의 취소 목록에서 다시 조회한다.
+		assertSuccess("{}");
+		ResultActions canceled = mvc.perform(get("/api/v1/users/me/rental-requests").param("status", "CANCELED")
+						.header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+				.andExpect(jsonPath("$.data[0].rentalId").value(rentalId.intValue()))
+				.andExpect(jsonPath("$.data[0].status").value("CANCELED"))
+				.andExpect(jsonPath("$.data[0].borrowerId").value(userId.intValue()))
+				.andExpect(jsonPath("$.data[0].borrowerProfileImageKey").value(nullValue()));
+		verify(uploader, never()).getUrl(any());
+		canceled.andExpect(jsonPath("$.data[0].borrowerNickname").value("탈퇴한 회원"));
+	}
+
+	@Test
+	@DisplayName("거래 이력이 남아도 탈퇴한 주인의 공개 프로필은 404이고 옷 목록은 비어 있다")
+	void hidesDeletedOwnerProfileAndCloset() throws Exception {
+		// 거래에 연결된 옷은 DB에 남으므로 공개 조회에서 제외되는지 확인한다.
+		rental(clothing(userId), userId, otherId, "COMPLETED");
+		assertSuccess("{}");
+		String bearer = "Bearer " + members.login(Long.toString(KAKAO_ID + 1)).accessToken();
+		mvc.perform(get("/api/v1/users/{id}", userId).header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("USER_404_1"));
+		mvc.perform(get("/api/v1/users/{id}/clothes", userId).header(HttpHeaders.AUTHORIZATION, bearer))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.content").isEmpty())
+				.andExpect(jsonPath("$.data.availableCount").value(0))
+				.andExpect(jsonPath("$.data.unavailableCount").value(0));
+	}
+
+	@ParameterizedTest(name = "이전 세션, 거래 {0}, 신고 {1}")
+	@CsvSource(value = {"ACCEPTED, NULL", "COMPLETED, REVIEWING"}, nullValues = "NULL")
+	@DisplayName("재로그인 뒤 도착한 이전 세션의 탈퇴 요청은 거래·신고 오류보다 GLOBAL_401이 우선한다")
+	void rejectsStaleSessionBeforeCheckingBlockers(String rentalStatus, String reportStatus) throws Exception {
+		// 정상 세션이라면 각각 진행 중 거래 또는 완료 거래의 신고 때문에 탈퇴할 수 없다.
+		Long rentalId = rental(clothing(userId), userId, otherId, rentalStatus);
+		if (reportStatus != null) {
+			report(rentalId, otherId, reportStatus);
+		}
+
+		// 필터가 확인한 이전 세션을 보관하고 실제 로그아웃과 재로그인으로 세션을 교체한다.
+		String oldAccess = authorization.substring("Bearer ".length());
+		Long oldSession = jwt.readRequestIdentity(oldAccess).orElseThrow().sessionId();
+		mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, authorization))
+				.andExpect(status().isOk());
+		var newLogin = members.login(Long.toString(KAKAO_ID));
+		authorization = "Bearer " + newLogin.accessToken();
+		Long newSession = jwt.readRequestIdentity(newLogin.accessToken()).orElseThrow().sessionId();
+		assertThat(newSession).isNotNull().isNotEqualTo(oldSession);
+		var before = snapshot();
+
+		// 이전 요청은 이미 인증을 마쳤으므로 필터를 다시 거치지 않고 컨트롤러부터 실행한다.
+		var delayed = standaloneSetup(userController).setControllerAdvice(exceptionHandler)
+				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver(), new CurrentSecurityContextArgumentResolver())
+				.build();
+		var authentication = UsernamePasswordAuthenticationToken.authenticated(userId, null,
+				List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+		authentication.setDetails(oldSession);
+		SecurityContextHolder.getContext().setAuthentication(authentication);
+		try {
+			delayed.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("{}"))
+					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+
+		// 회원·거래·신고·세션이 그대로이고 새 액세스 토큰과 리프레시 토큰을 모두 쓸 수 있어야 한다.
+		verifyNoInteractions(kakao);
+		assertUnchanged(before);
+		mvc.perform(post("/api/v1/auth/kakao/refresh")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + newLogin.refreshToken()))
+				.andExpect(status().isOk());
+	}
+
 	@ParameterizedTest(name = "{0} - {1}")
 	@CsvSource({"OWNER, ACCEPTED", "OWNER, HANDED_OVER", "OWNER, RECEIVED", "OWNER, RETURNED",
 			"BORROWER, ACCEPTED", "BORROWER, HANDED_OVER", "BORROWER, RECEIVED", "BORROWER, RETURNED"})
 	@DisplayName("빌린 쪽과 빌려준 쪽의 진행 중 거래는 모두 USER_409_1로 거절한다")
 	void rejectsInProgressRental(String role, String status) throws Exception {
+		// 탈퇴할 회원의 거래 역할과 진행 단계를 바꿔 가며 탈퇴 차단 여부를 확인한다.
 		scenario();
 		boolean owner = role.equals("OWNER");
 		Long lender = owner ? userId : otherId;
@@ -303,6 +458,7 @@ class UserDeleteIntegrationTest {
 	@CsvSource({"true, RECEIVED", "false, RECEIVED", "true, REVIEWING", "false, REVIEWING"})
 	@DisplayName("신고한 회원과 신고당한 회원 모두 처리 중 신고가 있으면 USER_409_2로 거절한다")
 	void rejectsOpenReport(boolean reporter, String status) throws Exception {
+		// 완료 거래에 처리 중인 신고를 넣어 신고한 쪽과 신고받은 쪽의 탈퇴를 모두 검사한다.
 		Scenario scenario = scenario();
 		report(scenario.completed(), reporter ? userId : otherId, status);
 		assertBlocked("USER_409_2", "처리 중인 신고가 있어 탈퇴할 수 없습니다.");
@@ -311,6 +467,7 @@ class UserDeleteIntegrationTest {
 	@Test
 	@DisplayName("처리 중 신고와 진행 중 거래가 함께 있으면 거래 오류가 우선이다")
 	void prioritizesRentalOverReport() throws Exception {
+		// 두 차단 조건을 함께 만들어 진행 중 거래 오류가 먼저 반환되는지 확인한다.
 		Scenario scenario = scenario();
 		report(scenario.completed(), otherId, "REVIEWING");
 		rental(clothing(otherId), otherId, userId, "ACCEPTED");
@@ -320,6 +477,7 @@ class UserDeleteIntegrationTest {
 	@Test
 	@DisplayName("해결된 신고와 다른 회원들 사이의 처리 중 신고는 탈퇴에 영향을 주지 않는다")
 	void ignoresUnrelatedReports() throws Exception {
+		// 다른 회원 사이의 신고는 탈퇴를 막지 않고 관련 증빙도 그대로 남아야 한다.
 		Scenario scenario = scenario();
 		Long thirdId = member(KAKAO_ID + 2, "탈퇴무관회원", null, UserRole.USER);
 		Long unrelated = rental(clothing(otherId), otherId, thirdId, "COMPLETED");
@@ -335,6 +493,7 @@ class UserDeleteIntegrationTest {
 	@Test
 	@DisplayName("이미 연결이 끊긴 카카오 계정도 정상적으로 탈퇴한다")
 	void acceptsAlreadyUnlinked() throws Exception {
+		// 카카오 연결이 이미 끊긴 경우에도 서버의 탈퇴 처리는 완료해야 한다.
 		when(kakao.unlink(KAKAO_ID)).thenReturn(KakaoUnlinkResult.ALREADY_UNLINKED);
 		assertSuccess("{}");
 		assertThat(memberRow().get("status")).isEqualTo("DELETED");

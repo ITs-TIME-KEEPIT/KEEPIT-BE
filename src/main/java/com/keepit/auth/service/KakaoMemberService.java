@@ -21,15 +21,17 @@ public class KakaoMemberService {
 
 	@Transactional
 	public LoginResult login(String kakaoId) {
-		// 첫 로그인에서는 행을 생성하고 재로그인에서는 같은 행의 쓰기 잠금을 유지한다.
+		// 탈퇴 시 카카오 ID가 지워지므로 재가입도 첫 로그인처럼 새 회원 행을 만들고 잠근다.
 		users.ensureUserAndLock(kakaoId);
 		User user = users.findByKakaoId(kakaoId).orElseThrow();
 
-		// 탈퇴 회원은 프로필 제출 때 복구하고, 정지 회원에게는 토큰을 발급하지 않는다.
+		// 정지 회원에게는 등록 토큰과 로그인 토큰을 모두 발급하지 않는다.
 		if (user.getStatus() == UserStatus.SUSPENDED) {
 			throw new BaseException(AuthErrorCode.SUSPENDED);
 		}
-		if (user.getStatus() == UserStatus.DELETED || !user.isProfileComplete()) {
+
+		// 프로필을 완성하기 전에는 등록 토큰만 발급한다.
+		if (!user.isProfileComplete()) {
 			return LoginResult.profileRequired(jwt.createSignupToken(user.getId(), user.registrationContext()));
 		}
 

@@ -29,6 +29,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class MyRentalServiceTest {
@@ -102,6 +104,27 @@ class MyRentalServiceTest {
 
 		assertThat(card.counterpartNickname()).isEqualTo("대여자");
 		assertThat(card.thumbnailUrl()).isNull();
+		verify(fileUploader, never()).getUrl(any());
+	}
+
+	@ParameterizedTest
+	@EnumSource(MyRentalRole.class)
+	void 닉네임이_없는_활성_상대는_어느_탭에서도_탈퇴로_표시하지_않는다(MyRentalRole role) {
+		// 닉네임이 비어 있다는 이유만으로 탈퇴 표시를 적용하지 않는지 양쪽 탭에서 확인한다.
+		boolean borrowed = role == MyRentalRole.BORROWER;
+		User counterpart = borrowed ? owner : borrower;
+		ReflectionTestUtils.setField(counterpart, "nickname", null);
+		Rental rental = rental(55L);
+		if (borrowed) {
+			when(rentalRepository.findAllBorrowedBy(2L)).thenReturn(List.of(rental));
+		} else {
+			when(rentalRepository.findAllLentBy(1L)).thenReturn(List.of(rental));
+		}
+
+		// 프로필 미완료 회원의 ID와 원래 닉네임 값을 유지한다.
+		MyRentalResponse card = service.getMyRentals(borrowed ? 2L : 1L, role).get(0);
+		assertThat(card.counterpartId()).isEqualTo(counterpart.getId());
+		assertThat(card.counterpartNickname()).isNull();
 	}
 
 	@Test

@@ -1,10 +1,15 @@
 package com.keepit.image.repository;
 
+import com.keepit.auth.exception.AuthErrorCode;
+import com.keepit.global.exception.BaseException;
+import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.entity.Image;
+import com.keepit.user.entity.UserStatus;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -13,6 +18,25 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ImageRepository extends JpaRepository<Image, Long> {
+
+	/** 회원 엔티티에 남은 이전 상태 대신 잠금 대기가 끝난 시점의 업로더 상태를 읽는다. */
+	@Query(value = "SELECT status FROM users WHERE id = :uploaderId FOR UPDATE", nativeQuery = true)
+	Optional<String> lockUploaderStatus(@Param("uploaderId") Long uploaderId);
+
+	/** 이미지 업로드와 옷 등록 모두 회원을 먼저 잠가 탈퇴와 이미지 쓰기가 엇갈리지 않게 한다. */
+	default void lockActiveUploader(Long uploaderId) {
+		// 인증 후 상태가 바뀔 수 있으므로 회원 행을 잠근 뒤 현재 상태를 읽는다.
+		String status = lockUploaderStatus(uploaderId)
+				.orElseThrow(() -> new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST));
+		// 정지된 회원에게는 인증 오류 대신 계정 정지 상태를 안내한다.
+		if (UserStatus.SUSPENDED.name().equals(status)) {
+			throw new BaseException(AuthErrorCode.SUSPENDED);
+		}
+		// 탈퇴한 회원이 새 이미지나 옷을 등록하지 못하도록 활성 상태만 허용한다.
+		if (!UserStatus.ACTIVE.name().equals(status)) {
+			throw new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST);
+		}
+	}
 
 	/**
 	 * 탈퇴 회원이 올린 이미지 중 등록 사진·거래 사진·영수증 어디에도 남지 않은 것만 고른다.

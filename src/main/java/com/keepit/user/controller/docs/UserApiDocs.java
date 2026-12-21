@@ -46,7 +46,7 @@ public interface UserApiDocs {
 	@Operation(summary = "닉네임 중복 확인", description = """
 			인증이 필요 없는 공개 API다. `Authorization` 헤더 없이 호출한다. `signupToken`이나 `accessToken`을 보내도 검사하지 않는다.
 
-			프로필 등록 전 닉네임 중복 확인 버튼을 눌렀을 때 사용한다. 닉네임은 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 대소문자를 구분하며, 탈퇴·정지 회원의 닉네임도 사용 중으로 처리한다.
+			프로필 등록 전 닉네임 중복 확인 버튼을 눌렀을 때 사용한다. 닉네임은 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 대소문자를 구분한다. 탈퇴가 완료되면 기존 닉네임을 즉시 사용할 수 있다. 정지 회원의 닉네임은 계속 사용 중으로 처리한다.
 
 			중복 확인은 닉네임을 예약하지 않는다. 확인한 뒤 다른 회원이 먼저 등록하면 프로필 등록 시 `409 AUTH_409_2`가 반환될 수 있다. 응답은 캐시하지 않는다(`Cache-Control: no-store`).
 			""")
@@ -115,6 +115,8 @@ public interface UserApiDocs {
 	@Operation(summary = "회원 프로필 등록", description = """
 			먼저 로그인 API를 호출해 `data.status=PROFILE_REQUIRED`와 `data.signupToken`을 받아야 한다. 현재 카카오 로그인은 `POST /api/v1/auth/kakao/login`이다.
 
+			탈퇴 후 같은 카카오 계정으로 다시 로그인하면 새 회원 ID가 발급된다. 새 등록 토큰으로 프로필을 등록하고 필수 약관에 다시 동의해야 한다.
+
 			받은 `signupToken`을 `Authorization: Bearer <signupToken>`으로 보내 닉네임·전화번호와 선택 사항인 사진을 등록한다. `Authorization: <signupToken>`처럼 Bearer 접두사를 생략해도 된다. 서비스 이용약관(`termsAgreed`)과 개인정보 처리방침(`privacyAgreed`)은 모두 필수이며, 두 필드에 `true`를 보낸다. 성공 응답에는 `data.status=AUTHENTICATED`와 KEEPIT `accessToken`·`refreshToken`이 들어 있다. 이후 필수 API 호출은 없으며 앱은 토큰을 저장하고 홈으로 이동한다.
 			""", requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
 			content = @Content(mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
@@ -147,8 +149,8 @@ public interface UserApiDocs {
 									+ "필수 필드를 채우고 두 동의 값을 `true`로 다시 제출한다."),
 					@ApiErrorCodes.Detail(code = "AUTH_401_2", summary = "등록 토큰 오류",
 							description = "등록 토큰이 없거나 헤더 형식이 잘못됐거나, 토큰이 만료·위조됐거나, 액세스·리프레시 토큰을 보낸 경우다. "
-									+ "토큰이 가리키는 회원이 없거나, 가입 상태 비교 단계에서 토큰에 담긴 상태나 회원 정보 갱신 시각이 "
-									+ "현재와 다른 경우(예: 탈퇴 전 토큰)에도 반환된다. 카카오 로그인부터 다시 한다."),
+									+ "토큰이 가리키는 회원이 없거나 이미 탈퇴한 경우, 토큰에 담긴 회원 상태나 정보 갱신 시각이 "
+									+ "현재와 다른 경우에도 반환된다. 카카오 로그인부터 다시 한다."),
 					@ApiErrorCodes.Detail(code = "AUTH_403_1", summary = "정지 회원",
 							description = "등록 토큰의 서명·만료·용도 검사와 닉네임·전화번호 검사를 통과했을 때 회원이 정지 상태인 경우다. "
 									+ "앱에서 계정 정지 안내를 보여 준다."),
@@ -156,7 +158,7 @@ public interface UserApiDocs {
 							description = "등록 토큰의 서명·만료·용도 검사와 닉네임·전화번호 검사를 통과했을 때 활성 회원의 프로필이 이미 완료된 경우다. "
 									+ "같은 등록 토큰으로 중복 제출했을 때도 반환된다. 카카오 로그인으로 `AUTHENTICATED` 응답을 받는다."),
 					@ApiErrorCodes.Detail(code = "AUTH_409_2", summary = "닉네임 중복",
-							description = "양끝 ASCII 공백을 뺀 닉네임이 다른 회원의 닉네임과 대소문자까지 같은 경우다. 탈퇴·정지 회원도 중복 검사에 포함된다. "
+							description = "양끝 ASCII 공백을 뺀 닉네임이 다른 회원의 닉네임과 대소문자까지 같은 경우다. 정지 회원도 중복 검사에 포함된다. "
 									+ "중복 확인 후 다른 회원이 먼저 등록한 경우에도 반환된다. 다른 닉네임으로 다시 제출한다."),
 					@ApiErrorCodes.Detail(code = "IMAGE_500_1", summary = "사진 저장 실패",
 							description = "사진 형식을 확인하려고 파일 앞부분을 읽는 중 입출력 오류가 발생했거나 저장소에 사진을 올리지 못한 경우다. "
@@ -250,7 +252,7 @@ public interface UserApiDocs {
 
 			`multipart/form-data`의 `nickname`, `phone`, `profileImage`는 모두 선택이다. 생략한 항목은 기존 값을 유지한다. `nickname`과 `phone`의 빈 문자열은 형식 오류다. 세 항목을 모두 생략하거나 파일명과 내용이 모두 빈 미선택 사진 파트만 보내면 `400 USER_400_1`을 반환한다.
 
-			닉네임은 양끝 일반 공백(U+0020)을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 본인의 현재 닉네임은 다시 저장할 수 있다. 대소문자를 구분하며 탈퇴·정지 회원이 쓰던 닉네임도 계속 점유된다.
+			닉네임은 양끝 일반 공백(U+0020)을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 본인의 현재 닉네임은 다시 저장할 수 있다. 대소문자를 구분한다. 탈퇴가 완료되면 기존 닉네임을 즉시 사용할 수 있다. 정지 회원의 닉네임은 사용할 수 없다.
 
 			전화번호는 ASCII 숫자 1~20자리다. 화면에 `010-1234-5678`로 표시되면 `01012345678`로 보낸다. 앞자리 0을 유지하도록 문자열로 전송한다.
 
@@ -294,7 +296,7 @@ public interface UserApiDocs {
 					@ApiErrorCodes.Detail(code = "AUTH_403_2", summary = "프로필 등록 필요",
 							description = "회원이 프로필을 완성하지 않았다. 프로필 등록 화면으로 안내한다."),
 					@ApiErrorCodes.Detail(code = "AUTH_409_2", summary = "사용 중인 닉네임",
-							description = "정규화한 닉네임을 다른 회원이 사용 중이다. 탈퇴·정지 회원도 포함한다. 다른 닉네임을 입력한다.")
+							description = "정규화한 닉네임을 다른 회원이 사용 중이다. 정지 회원도 포함한다. 다른 닉네임을 입력한다.")
 			})
 	// 저장 후 마이페이지에서 바로 사용할 수 있도록 내 프로필 조회와 같은 응답 스키마를 참조한다.
 	@ApiResponse(responseCode = "200", description = "내 프로필 수정 성공", useReturnTypeSchema = true,

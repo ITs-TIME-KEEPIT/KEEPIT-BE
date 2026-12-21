@@ -8,6 +8,7 @@ import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
 import com.keepit.rental.dto.RentalAvailabilityResponse.UnavailableDate;
+import com.keepit.rental.dto.RentalMemberDisplay;
 import com.keepit.rental.dto.RentalQuoteResponse;
 import com.keepit.rental.entity.ActorType;
 import com.keepit.rental.entity.RejectReason;
@@ -31,6 +32,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -104,8 +106,14 @@ public class RentalService {
 		if (!rulesAgreed) {
 			throw new RentalException(RentalErrorCode.RULES_NOT_AGREED);
 		}
+
+		// 탈퇴와 잠금 순서를 맞추기 위해 신청 대상 옷을 먼저 잠근다.
 		supportRepository.findClothingForUpdate(clothingId)
 				.orElseThrow(() -> new RentalException(RentalErrorCode.CLOTHING_NOT_FOUND));
+		// 신청자 행을 잠가 신청을 저장할 때까지 탈퇴가 끼어들지 못하게 한다.
+		lockAndCheckParticipants(List.of(borrowerId));
+
+		// 비용 확인과 공유하는 검증을 통과한 신청만 최초 이력과 함께 저장한다.
 		Rental rental = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
 		rentalRepository.save(rental);
 		statusLogRepository.save(rental.createdLog());
@@ -128,10 +136,14 @@ public class RentalService {
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public RentalAcceptResult accept(Long ownerId, Long rentalId) {
+		// 권한이 없는 요청에는 참여자의 탈퇴 여부를 노출하지 않는다.
 		Rental rental = lockClothingAndGetRental(rentalId);
 		if (!rental.isOwnedBy(ownerId)) {
 			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 		}
+
+		// 수락이나 다른 신청의 무효 처리 전에 두 참여자의 최신 상태를 잠금 안에서 확인한다.
+		lockAndCheckParticipants(List.of(ownerId, rental.getBorrower().getId()));
 		Long clothingId = rental.getClothing().getId();
 
 		if (schedulePolicy.isReserved(rental.getPeriod(), rental.getTradeMethod(), findReservations(clothingId))) {
@@ -238,10 +250,8 @@ public class RentalService {
 		User counterpart = viewerRole == ActorType.OWNER ? rental.getBorrower() : rental.getOwner();
 
 		// 공개 시점과 탈퇴 여부를 확인하고 내용이 있는 번호를 원문으로 제공한다.
-		String phone = counterpart.getPhone();
-		boolean canShowPhone = rental.isContactVisible(LocalDateTime.now(clock))
-				&& counterpart.getStatus() != UserStatus.DELETED
-				&& StringUtils.hasText(phone);
+		String phone = RentalMemberDisplay.phone(counterpart);
+		boolean canShowPhone = rental.isContactVisible(LocalDateTime.now(clock)) && StringUtils.hasText(phone);
 		String counterpartPhone = canShowPhone ? phone : null;
 
 		// 상대 카드에 쓰는 사진 URL은 번호 공개 여부와 별개로 채운다.
@@ -261,8 +271,8 @@ public class RentalService {
 	}
 
 	private String profileImageUrl(User user) {
-		// 저장된 사진 키에 내용이 있을 때만 URL을 만든다.
-		String key = user.getProfileImageKey();
+		// 탈퇴 회원이거나 사진 키가 비어 있으면 URL을 발급하지 않는다.
+		String key = RentalMemberDisplay.profileImageKey(user);
 		return StringUtils.hasText(key) ? imageFileStorage.getUrl(key) : null;
 	}
 
@@ -273,6 +283,19 @@ public class RentalService {
 	private void requireCheckpointPhotos(Long rentalId, RentalPhotoStage stage) {
 		if (!CheckpointPhotoPolicy.isComplete(rentalPhotoRepository.findPartsOfStage(rentalId, stage))) {
 			throw new RentalException(RentalErrorCode.CHECKPOINT_PHOTO_REQUIRED);
+		}
+	}
+
+	private void lockAndCheckParticipants(List<Long> userIds) {
+		// 거래를 변경하는 동안 탈퇴할 수 없도록 참여자 행을 ID 순으로 잠근다.
+		Map<Long, UserStatus> statuses = supportRepository.lockUserStatuses(userIds);
+		// 요청한 회원이 한 명이라도 없으면 거래 참여자를 확인할 수 없다.
+		if (!statuses.keySet().containsAll(userIds)) {
+			throw new RentalException(RentalErrorCode.USER_NOT_FOUND);
+		}
+		// 탈퇴한 쪽을 밝히지 않고 신청과 수락을 모두 거절한다.
+		if (statuses.containsValue(UserStatus.DELETED)) {
+			throw new RentalException(RentalErrorCode.RENTAL_PARTICIPANT_DELETED);
 		}
 	}
 
