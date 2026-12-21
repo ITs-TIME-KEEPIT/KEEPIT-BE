@@ -77,6 +77,7 @@ public class UserController implements UserApiDocs {
 	}
 
 	@PostMapping("/users/me/delete")
+	@Override
 	public ResponseEntity<SuccessResponse<Void>> deleteUser(@AuthenticationPrincipal Long userId,
 			@CurrentSecurityContext(expression = "authentication.details") Long sessionId,
 			@RequestBody UserDeleteRequest userDeleteRequest) {
