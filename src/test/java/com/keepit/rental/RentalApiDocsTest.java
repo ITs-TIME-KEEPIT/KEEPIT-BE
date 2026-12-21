@@ -51,7 +51,7 @@ class RentalApiDocsTest {
 		JsonNode value = example.path("value");
 		assertThat(value.path("code").asString()).isEqualTo("RENTAL_409_8");
 		assertThat(value.path("httpStatus").asInt()).isEqualTo(409);
-		assertThat(value.path("message").asString()).isEqualTo("거래 참여자의 회원 상태로 인해 수락할 수 없습니다.");
+		assertThat(value.path("message").asString()).isEqualTo("거래 참여자의 회원 상태로 인해 거래를 진행할 수 없습니다.");
 	}
 
 	@ParameterizedTest

@@ -43,7 +43,7 @@ public enum RentalErrorCode implements BaseResponseCode {
 	CHECKPOINT_PHOTO_REQUIRED("RENTAL_409_7", HttpStatus.CONFLICT, "이 단계의 사진(전면·후면·라벨)을 먼저 올려 주세요."),
 
 	// 탈퇴한 참여자가 누구인지 응답에 드러내지 않는다.
-	RENTAL_PARTICIPANT_DELETED("RENTAL_409_8", HttpStatus.CONFLICT, "거래 참여자의 회원 상태로 인해 수락할 수 없습니다.");
+	RENTAL_PARTICIPANT_DELETED("RENTAL_409_8", HttpStatus.CONFLICT, "거래 참여자의 회원 상태로 인해 거래를 진행할 수 없습니다.");
 
 	private final String code;
 	private final HttpStatus httpStatus;

@@ -302,7 +302,7 @@ class RentalServiceTest {
 					.isInstanceOfSatisfying(RentalException.class, e -> {
 						assertThat(e.getResponseCode().getHttpStatus()).isEqualTo(HttpStatus.CONFLICT);
 						assertThat(e.getResponseCode().getCode()).isEqualTo("RENTAL_409_8");
-						assertThat(e.getMessage()).isEqualTo("거래 참여자의 회원 상태로 인해 수락할 수 없습니다.");
+						assertThat(e.getMessage()).isEqualTo("거래 참여자의 회원 상태로 인해 거래를 진행할 수 없습니다.");
 					});
 			assertThat(target.getStatus()).isEqualTo(RentalStatus.REQUESTED);
 			assertThat(target.getAcceptedAt()).isNull();
