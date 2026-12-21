@@ -335,6 +335,15 @@ public class Rental extends BaseTimeEntity {
 		return changeStatus(RentalStatus.INVALIDATED, ActorType.SYSTEM, null, "기간이 겹치는 다른 신청이 수락됨");
 	}
 
+	/** 옷 주인이 탈퇴하면 아직 응답하지 않은 신청만 무효화한다. */
+	public RentalStatusLog invalidateByUserDelete() {
+		// 이미 취소되거나 거절된 신청의 종료 이력을 덮어쓰지 않는다.
+		requireStatus(RentalStatus.REQUESTED);
+
+		// 무효화 사유에는 탈퇴 사실 대신 옷을 빌릴 수 없게 됐다는 안내만 남긴다.
+		return changeStatus(RentalStatus.INVALIDATED, ActorType.SYSTEM, null, "대여할 수 없는 옷으로 변경됨");
+	}
+
 	/** 응답 기한(신청 + 48시간)까지 주인이 응답하지 않아 신청이 만료된다 (RENT-440). */
 	public RentalStatusLog expire() {
 		requireStatus(RentalStatus.REQUESTED);

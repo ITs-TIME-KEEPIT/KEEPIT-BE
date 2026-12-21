@@ -3,6 +3,7 @@ package com.keepit.rental.controller;
 import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 
 import com.keepit.global.response.SuccessResponse;
+import com.keepit.global.swagger.ApiErrorCodes;
 import com.keepit.rental.dto.CheckpointPhotoUploadRequest;
 import com.keepit.rental.dto.MyRentalResponse;
 import com.keepit.rental.dto.MyRentalRole;
@@ -19,6 +20,7 @@ import com.keepit.rental.dto.RentalQuoteResponse;
 import com.keepit.rental.dto.RentalRejectRequest;
 import com.keepit.rental.entity.RentalPhotoStage;
 import com.keepit.rental.entity.RentalStatus;
+import com.keepit.rental.exception.RentalErrorCode;
 import com.keepit.rental.service.MyRentalService;
 import com.keepit.rental.service.RentalCheckpointService;
 import com.keepit.rental.service.RentalService;
@@ -83,7 +85,12 @@ public class RentalController {
 	}
 
 	@Operation(summary = "대여 신청 (RENT-410)",
-			description = "같은 기간 중복 신청은 허용하고, 이미 수락된 예약과 겹치면 막는다. 48시간 안에 수락되지 않으면 만료.")
+			description = "같은 기간 중복 신청은 허용하고, 이미 수락된 예약과 겹치면 막는다. 48시간 안에 수락되지 않으면 만료. "
+					+ "신청 처리 중 신청자가 탈퇴하면 RENTAL_409_8로 거절한다.")
+	// 수락과 같은 오류 코드를 쓰지만 신청 시점에는 신청자의 상태를 확인한다.
+	@ApiErrorCodes(rental = RentalErrorCode.RENTAL_PARTICIPANT_DELETED, details =
+			@ApiErrorCodes.Detail(code = "RENTAL_409_8", summary = "신청자 탈퇴",
+					description = "신청 처리 중 신청자가 탈퇴한 경우다. 신청은 저장되지 않는다."))
 	@PostMapping("/clothes/{clothesId}/rentals")
 	public ResponseEntity<SuccessResponse<RentalIdResponse>> request(
 			@AuthenticationPrincipal Long userId,
@@ -116,7 +123,12 @@ public class RentalController {
 	}
 
 	@Operation(summary = "대여 신청 수락 (RENT-430, RENT-440)",
-			description = "옷 주인만 가능. 기간이 겹치는 다른 신청은 무효(INVALIDATED) 처리된다.")
+			description = "옷 주인만 가능. 기간이 겹치는 다른 신청은 무효(INVALIDATED) 처리된다. "
+					+ "옷 주인이나 대여자가 탈퇴하면 RENTAL_409_8로 거절한다.")
+	// 수락 시점에는 거래 양쪽의 회원 상태를 확인한다.
+	@ApiErrorCodes(rental = RentalErrorCode.RENTAL_PARTICIPANT_DELETED, details =
+			@ApiErrorCodes.Detail(code = "RENTAL_409_8", summary = "거래 참여자 탈퇴",
+					description = "수락 처리 중 옷 주인이나 대여자가 탈퇴한 경우다. 신청 목록을 다시 조회한다."))
 	@PatchMapping("/rentals/{rentalId}/accept")
 	public SuccessResponse<RentalAcceptResult> accept(
 			@AuthenticationPrincipal Long userId,

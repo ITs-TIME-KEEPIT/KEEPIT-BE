@@ -35,7 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
 @Transactional
-class ProfileControllerTest {
+class UserControllerTest {
 
 	private static final String PATH = "/api/v1/users/{userId}";
 	private static final String REQUESTER_NICKNAME = "조회요청회원";

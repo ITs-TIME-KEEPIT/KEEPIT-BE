@@ -15,6 +15,7 @@ DOTENV_CONTEXT = "Application=keepit-dev"
 # DB_URL은 docker-compose.dev.yml에서 MySQL 컨테이너 주소로 고정한다.
 REQUIRED_ENV = (
     "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "AWS_REGION", "AWS_S3_BUCKET",
+    "KAKAO_ADMIN_KEY",
 )
 # Terraform aws_volume_attachment.mysql_data의 장치 이름과 EC2 안의 마운트 위치.
 MYSQL_DEVICE_NAME = "/dev/sdf"

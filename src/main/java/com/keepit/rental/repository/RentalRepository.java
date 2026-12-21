@@ -13,6 +13,34 @@ import org.springframework.data.repository.query.Param;
 
 public interface RentalRepository extends JpaRepository<Rental, Long> {
 
+	/** 탈퇴 잠금 대상에는 만료 배치가 아직 처리하지 않은 신청의 옷도 포함한다. */
+	@Query("""
+			select distinct r.clothing.id from Rental r
+			where r.borrower.id = :borrowerId
+			  and r.status = com.keepit.rental.entity.RentalStatus.REQUESTED
+			""")
+	List<Long> findRequestedClothingIdsByBorrowerId(@Param("borrowerId") Long borrowerId);
+
+	/** 옷 주인과 대여자 중 어느 쪽으로든 참여한 거래가 지정한 상태에 있는지 확인한다. */
+	@Query("""
+			select count(r) > 0 from Rental r
+			where (r.owner.id = :userId or r.borrower.id = :userId)
+			  and r.status in :statuses
+			""")
+	boolean existsByParticipantAndStatusIn(@Param("userId") Long userId,
+			@Param("statuses") Collection<RentalStatus> statuses);
+
+	/** 응답 기한을 넘긴 신청은 만료 배치가 처리하므로 기한 정각까지의 신청만 조회한다. */
+	@Query("""
+			select r from Rental r
+			where (r.owner.id = :userId or r.borrower.id = :userId)
+			  and r.status = com.keepit.rental.entity.RentalStatus.REQUESTED
+			  and r.expiresAt >= :now
+			order by r.id
+			""")
+	List<Rental> findPendingRequestsByParticipant(@Param("userId") Long userId,
+			@Param("now") LocalDateTime now);
+
 	/** 같은 옷의 특정 상태 대여 건. 일정 검증(예약 상태)과 수락 시 무효 처리(신청 상태)에 쓴다. */
 	List<Rental> findAllByClothingIdAndStatusIn(Long clothingId, Collection<RentalStatus> statuses);
 

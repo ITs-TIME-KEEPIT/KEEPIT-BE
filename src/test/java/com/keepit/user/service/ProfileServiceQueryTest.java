@@ -27,6 +27,7 @@ import com.keepit.user.dto.MyProfileResponse;
 import com.keepit.user.dto.UserProfileResponse;
 import com.keepit.user.entity.User;
 import com.keepit.user.exception.UserErrorCode;
+import com.keepit.user.fixture.DeletedUserFixture;
 import com.keepit.user.repository.ProfileQueryRepository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -201,7 +202,7 @@ class ProfileServiceQueryTest {
 	@Test
 	@DisplayName("없거나 정지·탈퇴·프로필 미완성인 회원은 내 프로필과 공개 프로필에서 모두 같은 오류를 반환한다")
 	void hidesMembersThatAreNotActiveAndComplete() {
-		// 정지·탈퇴한 회원은 프로필을 완성해도 조회할 수 없어야 한다.
+		// 프로필을 완성한 뒤 정지되거나 탈퇴한 회원을 준비한다.
 		User suspended = persistUser("profile-suspended", "정지회원");
 		User deleted = persistUser("profile-deleted", "탈퇴회원");
 		// 닉네임과 전화번호 중 하나라도 없거나 공백이면 프로필을 공개하지 않는다.
@@ -212,7 +213,7 @@ class ProfileServiceQueryTest {
 				.phone("   ").build());
 		em.flush();
 		jdbc.update("update users set status = 'SUSPENDED' where id = ?", suspended.getId());
-		jdbc.update("update users set status = 'DELETED' where id = ?", deleted.getId());
+		DeletedUserFixture.markDeleted(jdbc, deleted.getId());
 		em.clear();
 
 		for (Long userId : List.of(Long.MAX_VALUE, suspended.getId(), deleted.getId(), missingNickname.getId(),

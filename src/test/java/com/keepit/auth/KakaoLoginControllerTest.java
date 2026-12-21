@@ -58,7 +58,7 @@ class KakaoLoginControllerTest {
 		users = mock(UserRepository.class);
 		sessions = mock(RefreshTokenRepository.class);
 		loginTokens = new LoginTokenService(jwt, sessions, users, Clock.system(ClockConfig.SEOUL));
-		var loginService = new KakaoLoginService(kakao, new KakaoProperties(12345L), members, json);
+		var loginService = new KakaoLoginService(kakao, new KakaoProperties(12345L, "test-admin-key"), members, json);
 		mvc = MockMvcBuilders.standaloneSetup(new KakaoLoginController(loginService, loginTokens))
 				.setControllerAdvice(new GlobalExceptionHandler())
 				.build();

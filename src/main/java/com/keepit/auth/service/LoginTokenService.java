@@ -96,11 +96,6 @@ public class LoginTokenService {
 		return new Tokens(access, refresh);
 	}
 
-	@Transactional(propagation = Propagation.MANDATORY)
-	public void endPreviousSession(Long userId) {
-		refreshTokens.deleteSession(userId);
-	}
-
 	private String hash(String token) {
 		try {
 			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")

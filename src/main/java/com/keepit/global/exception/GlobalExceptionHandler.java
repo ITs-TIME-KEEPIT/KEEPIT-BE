@@ -47,7 +47,8 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	public ResponseEntity<ErrorResponse<Void>> handleMessageNotReadableException(HttpMessageNotReadableException exception) {
-		log.warn("Invalid request body: {}", exception.getMessage());
+		// JSON 파싱 예외에는 탈퇴 사유 등 입력 원문이 포함될 수 있어 오류 코드만 남긴다.
+		log.warn("Invalid request body: {}", ErrorResponseCode.INVALID_HTTP_MESSAGE_BODY.getCode());
 		return response(ErrorResponse.from(ErrorResponseCode.INVALID_HTTP_MESSAGE_BODY));
 	}
 

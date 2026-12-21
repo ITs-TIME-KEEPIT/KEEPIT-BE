@@ -3,9 +3,10 @@ package com.keepit.user.repository;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserRole;
 import com.keepit.user.entity.UserStatus;
+import jakarta.persistence.LockModeType;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
-import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -22,10 +23,28 @@ public interface UserRepository extends JpaRepository<User, Long> {
 			""", nativeQuery = true)
 	void ensureUserAndLock(@Param("kakaoId") String kakaoId);
 
-	// 중복 프로필 제출 중 한 요청만 완료 상태로 전환하도록 직렬화한다.
+	// 프로필 변경과 탈퇴가 같은 회원의 상태를 잠금 안에서 확인하도록 직렬화한다.
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select u from User u where u.id = :id")
 	Optional<User> lockById(@Param("id") Long id);
+
+	// 거래 상대방이 받은 알림은 남기고 탈퇴 회원이 수신한 알림만 지운다.
+	@Modifying
+	@Query("delete from Notification n where n.user.id = :userId")
+	void deleteReceivedNotifications(@Param("userId") Long userId);
+
+	// 읽기 전용 지역 매핑까지 DB 기본값으로 되돌리고, 변경 전 개인정보가 든 엔티티는 분리한다.
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query(value = """
+			UPDATE users
+			SET status = 'DELETED', kakao_id = NULL, nickname = NULL, phone = NULL,
+			    profile_image_key = NULL, region_id = DEFAULT, role = 'USER',
+			    suspend_reason = NULL, suspended_at = NULL, suspended_until = NULL,
+			    delete_reason = NULL, terms_agreed_at = NULL, privacy_agreed_at = NULL,
+			    deleted_at = :now, updated_at = :now
+			WHERE id = :userId AND status = 'ACTIVE'
+			""", nativeQuery = true)
+	int anonymizeForDeletion(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 
 	// 필터에는 회원 식별값, 권한, 상태 및 프로필 완료 여부만 전달한다.
 	interface AccountSession {
@@ -54,7 +73,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
 	Optional<User> findByKakaoId(String kakaoId);
 
-	// 탈퇴·정지된 회원도 닉네임을 점유하므로 모든 회원을 고유 인덱스와 같은 비교식으로 조회한다.
+	// 정지 회원도 닉네임을 점유하며 탈퇴 회원의 닉네임은 NULL이다. 고유 인덱스와 같은 식으로 비교한다.
 	@Query(value = """
 			SELECT EXISTS (
 			    SELECT 1 FROM users

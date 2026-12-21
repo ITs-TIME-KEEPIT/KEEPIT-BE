@@ -35,6 +35,11 @@ jwt:
 
 kakao:
   app-id: ${KAKAO_APP_ID:1659627}
+  # 로컬은 키 없이도 기동하고 연결 해제 요청만 차단한다.
+  admin-key: ${KAKAO_ADMIN_KEY:}
+
+# 커밋 직후 처리하지 못한 파일과 재시도 시각이 지난 작업을 10분마다 확인한다.
+keepit.image.file-deletion-retry-cron: "0 */10 * * * *"
 
 springdoc:
   api-docs:

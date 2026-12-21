@@ -38,11 +38,11 @@ public record RentalDetailResponse(
 		String clothingTitle,
 		@Schema(description = "옷 주인 id", example = "1")
 		Long ownerId,
-		@Schema(description = "옷 주인 닉네임", example = "주인")
+		@Schema(description = "옷 주인 닉네임. 옷 주인이 탈퇴한 회원이면 `탈퇴한 회원`으로 표시한다.", example = "주인")
 		String ownerNickname,
 		@Schema(description = "대여자 id", example = "2")
 		Long borrowerId,
-		@Schema(description = "대여자 닉네임", example = "대여자")
+		@Schema(description = "대여자 닉네임. 대여자가 탈퇴한 회원이면 `탈퇴한 회원`으로 표시한다.", example = "대여자")
 		String borrowerNickname,
 		@Schema(description = "거래 상대 전화번호(저장된 문자열 그대로). "
 				+ "수락~반납(ACCEPTED·HANDED_OVER·RECEIVED·RETURNED)에는 공개한다. "
@@ -50,7 +50,7 @@ public record RentalDetailResponse(
 				+ "공개 조건에 해당하지 않거나 상대가 탈퇴했거나 번호가 비어 있으면 null이다.",
 				example = "01012345678")
 		String counterpartPhone,
-		@Schema(description = "거래 상대 프로필 사진 URL. 번호 공개와 상관없이 제공하며 사진 키가 없거나 비어 있으면 null이다.",
+		@Schema(description = "거래 상대 프로필 사진 URL. 번호 공개와 상관없이 제공하며 상대가 탈퇴했거나 사진 키가 없거나 비어 있으면 null이다.",
 				example = "/local-images/profiles/1.jpg")
 		String counterpartProfileImageUrl,
 		@Schema(description = "받는 날", example = "2026-11-20")
@@ -100,7 +100,7 @@ public record RentalDetailResponse(
 		RentalStatus status = rental.getStatus();
 		LocalDateTime phoneHiddenAt = status == RentalStatus.COMPLETED ? rental.getPhoneHiddenAt() : null;
 
-		// 거래 정보와 조회자 기준의 상대 정보를 상세 응답으로 조립한다.
+		// 두 참여자의 닉네임은 각 회원 상태에 따라 표시하고 연락처와 사진은 조회 상대의 값만 담는다.
 		RentalNextAction nextAction = rental.nextAction();
 		return new RentalDetailResponse(
 				rental.getId(),
@@ -111,9 +111,9 @@ public record RentalDetailResponse(
 				rental.getClothing().getId(),
 				rental.getClothing().getTitle(),
 				rental.getOwner().getId(),
-				rental.getOwner().getNickname(),
+				RentalMemberDisplay.nickname(rental.getOwner()),
 				rental.getBorrower().getId(),
-				rental.getBorrower().getNickname(),
+				RentalMemberDisplay.nickname(rental.getBorrower()),
 				counterpartPhone,
 				counterpartProfileImageUrl,
 				rental.getStartDate(),

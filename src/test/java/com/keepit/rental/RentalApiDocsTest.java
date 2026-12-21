@@ -35,6 +35,26 @@ class RentalApiDocsTest {
 	JsonMapper jsonMapper;
 
 	@ParameterizedTest
+	@CsvSource({"/api/v1/clothes/{clothesId}/rentals, post, 신청 처리 중 신청자가 탈퇴한 경우",
+			"/api/v1/rentals/{rentalId}/accept, patch, 수락 처리 중 옷 주인이나 대여자가 탈퇴한 경우"})
+	void 신청과_수락은_참여자_탈퇴_오류의_발생_상황을_구분한다(String path, String method, String situation) throws Exception {
+		// 각 경로의 409 응답에서 같은 오류 코드에 서로 다른 상황 설명이 붙는지 확인한다.
+		byte[] body = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray();
+		JsonNode operation = jsonMapper.readTree(body).path("paths").path(path).path(method);
+		JsonNode conflict = operation.at("/responses/409/content/application~1json");
+		assertThat(conflict.at("/schema/$ref").asString()).isEqualTo("#/components/schemas/ErrorResponse");
+		JsonNode example = conflict.at("/examples/RENTAL_409_8");
+		assertThat(example.path("description").asString()).contains(situation);
+
+		// 신청에서도 서버가 실제로 반환하는 공통 메시지와 상태 코드를 유지한다.
+		JsonNode value = example.path("value");
+		assertThat(value.path("code").asString()).isEqualTo("RENTAL_409_8");
+		assertThat(value.path("httpStatus").asInt()).isEqualTo(409);
+		assertThat(value.path("message").asString()).isEqualTo("거래 참여자의 회원 상태로 인해 거래를 진행할 수 없습니다.");
+	}
+
+	@ParameterizedTest
 	@CsvSource({"/api/v1/clothes/{clothesId}/rentals, post", "/api/v1/rentals/{rentalId}, get"})
 	void protectedRentalOperationsDocumentAuthenticationErrors(String path, String method) throws Exception {
 		// 개별 오류 선언이 없는 대여 API에도 공통 401·403 응답과 코드별 예시가 있어야 한다.

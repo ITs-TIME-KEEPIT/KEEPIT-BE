@@ -4,23 +4,42 @@ import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingUnavailablePeriod;
 import com.keepit.rental.entity.RentalPeriod;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
-/**
- * 대여 기능이 쓰는 옷·회원 조회.
- * ClothingRepository·UserRepository는 각 담당자가 만들 예정이라, 같은 파일을 만들어 충돌하지 않도록
- * 대여 쪽에 필요한 조회만 EntityManager로 둔다. 해당 Repository가 develop에 들어오면 그쪽으로 옮긴다.
- */
+/** 대여 신청과 거래 상태 변경에 필요한 옷·회원 조회 및 잠금을 담당한다. */
 @Repository
 @RequiredArgsConstructor
 public class RentalSupportRepository {
 
 	private final EntityManager em;
+
+	/** 회원 ID 오름차순으로 행을 잠그고 영속성 컨텍스트와 무관하게 현재 상태를 읽는다. */
+	public Map<Long, UserStatus> lockUserStatuses(List<Long> userIds) {
+		// 주인과 대여자가 뒤바뀐 두 거래도 같은 순서로 잠그고, 기존 회원 엔티티는 재사용하지 않는다.
+		List<?> rows = em.createNativeQuery("""
+				SELECT id, status FROM users
+				WHERE id IN (:userIds)
+				ORDER BY id FOR UPDATE
+				""")
+				.setParameter("userIds", userIds)
+				.getResultList();
+
+		// 잠금 순서와 관계없이 참여자별 상태와 누락 여부를 확인할 수 있게 한다.
+		Map<Long, UserStatus> statuses = new LinkedHashMap<>();
+		for (Object row : rows) {
+			Object[] values = (Object[]) row;
+			statuses.put(((Number) values[0]).longValue(), UserStatus.valueOf((String) values[1]));
+		}
+		return statuses;
+	}
 
 	public Optional<User> findUser(Long userId) {
 		return Optional.ofNullable(em.find(User.class, userId));

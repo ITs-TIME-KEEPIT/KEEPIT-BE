@@ -22,7 +22,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * 회원. 탈퇴 후 같은 카카오 계정으로 재가입하면 기존 row를 재사용한다 (kakao_id UNIQUE).
+ * 탈퇴 후에도 기존 거래는 옛 회원 ID를 참조한다. 재가입하면 새 회원 ID를 발급한다.
  */
 @Getter
 @Entity
@@ -34,7 +34,8 @@ public class User extends BaseTimeEntity {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(name = "kakao_id", nullable = false, unique = true, length = 64)
+	// 탈퇴 회원만 카카오 ID를 지울 수 있도록 상태별 필수 여부는 DB에서 검사한다.
+	@Column(name = "kakao_id", unique = true, length = 64)
 	private String kakaoId;
 
 	@Column(length = 20)
@@ -94,21 +95,16 @@ public class User extends BaseTimeEntity {
 		this.status = UserStatus.ACTIVE;
 	}
 
-	// 탈퇴 전 발급된 등록 토큰으로 새 재가입을 대신할 수 없도록 가입 상태를 구분한다.
+	// 등록 토큰 발급 뒤 회원 상태나 정보가 바뀌었는지 확인한다.
 	public String registrationContext() {
 		return status + ":" + getUpdatedAt();
 	}
 
 	public void completeProfile(String nickname, String phone, String profileImageKey) {
-		// 프로필 갱신과 함께 재가입 회원의 탈퇴 정보를 초기화한다.
+		// 가입 시 제출한 프로필을 저장한다.
 		this.nickname = nickname;
 		this.phone = phone;
 		this.profileImageKey = profileImageKey;
-		if (status == UserStatus.DELETED) {
-			status = UserStatus.ACTIVE;
-			deletedAt = null;
-			deleteReason = null;
-		}
 	}
 
 	public void updateProfile(String nickname, String phone, String profileImageKey) {

@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.global.config.SwaggerConfig;
-import com.keepit.user.controller.ProfileController;
+import com.keepit.user.controller.UserController;
 import com.keepit.user.service.ProfileService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,11 +21,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest(ProfileController.class)
+@WebMvcTest(UserController.class)
 @AutoConfigureMockMvc(addFilters = false)
 @Import({SwaggerConfig.class, SpringDocConfiguration.class, SpringDocConfigProperties.class,
 		SpringDocWebMvcConfiguration.class})
-class ProfileApiDocsTest {
+class UserApiDocsTest {
 
 	private static final String JSON_CONTENT = "/content/application~1json";
 

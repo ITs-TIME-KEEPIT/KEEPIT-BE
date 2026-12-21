@@ -9,6 +9,7 @@ import com.keepit.global.config.JpaConfig;
 import com.keepit.global.security.jwt.JwtProperties;
 import com.keepit.global.security.jwt.JwtTokenProvider;
 import com.keepit.user.entity.User;
+import com.keepit.user.fixture.DeletedUserFixture;
 import com.keepit.user.repository.RefreshTokenRepository;
 import com.keepit.user.repository.UserRepository;
 import java.nio.charset.StandardCharsets;
@@ -48,19 +49,20 @@ class AuthFoundationTest {
 	}
 
 	@Test
-	void nicknameLookupMatchesTrimmedCaseAndIncludesInactiveMembers() {
+	void nicknameLookupMatchesTrimmedCaseAndReleasesOnlyDeletedMembersNicknames() {
 		// 저장된 닉네임의 양끝 공백을 제거하고 대소문자와 전체 문자열이 일치하는지 확인한다.
 		users.saveAndFlush(User.builder().kakaoId("nickname-active").nickname("  Mint  ").build());
 		assertThat(users.nicknameExists("Mint")).isOne();
 		assertThat(users.nicknameExists("mint")).isZero();
 		assertThat(users.nicknameExists("Min")).isZero();
 
-		// 탈퇴하거나 정지된 회원의 닉네임도 계속 사용 중으로 조회된다.
+		// 탈퇴하면 닉네임을 반납하고 정지된 회원은 계속 점유한다.
 		User deleted = users.saveAndFlush(User.builder().kakaoId("nickname-deleted").nickname("Olive").build());
 		User suspended = users.saveAndFlush(User.builder().kakaoId("nickname-suspended").nickname("Kiwi").build());
-		jdbc.update("UPDATE users SET status = 'DELETED' WHERE id = ?", deleted.getId());
-		jdbc.update("UPDATE users SET status = 'SUSPENDED' WHERE id = ?", suspended.getId());
 		assertThat(users.nicknameExists("Olive")).isOne();
+		DeletedUserFixture.markDeleted(jdbc, deleted.getId());
+		jdbc.update("UPDATE users SET status = 'SUSPENDED' WHERE id = ?", suspended.getId());
+		assertThat(users.nicknameExists("Olive")).isZero();
 		assertThat(users.nicknameExists("Kiwi")).isOne();
 	}
 

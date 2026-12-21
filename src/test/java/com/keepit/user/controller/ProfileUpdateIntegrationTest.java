@@ -2,13 +2,18 @@ package com.keepit.user.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.TestcontainersConfiguration;
 import com.keepit.auth.service.KakaoMemberService;
+import com.keepit.global.oauth.kakao.KakaoOAuthClient;
+import com.keepit.global.oauth.kakao.KakaoUnlinkResult;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.repository.UserRepository;
@@ -31,10 +36,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockPart;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
@@ -58,6 +65,7 @@ class ProfileUpdateIntegrationTest {
 	@Autowired private KakaoMemberService members;
 	@Autowired private JdbcTemplate jdbc;
 	@Autowired private JsonMapper json;
+	@MockitoBean private KakaoOAuthClient kakao;
 
 	private final List<Long> createdUserIds = new ArrayList<>();
 	private Long memberId;
@@ -147,9 +155,9 @@ class ProfileUpdateIntegrationTest {
 	}
 
 	@ParameterizedTest(name = "닉네임을 점유한 회원 상태 {0}")
-	@EnumSource(value = UserStatus.class, names = {"ACTIVE", "SUSPENDED", "DELETED"})
-	@DisplayName("활성·정지·탈퇴 회원의 닉네임을 제출하면 409 AUTH_409_2를 반환한다")
-	void rejectsNicknamesTakenInAnyMemberStatus(UserStatus ownerStatus) throws Exception {
+	@EnumSource(value = UserStatus.class, names = {"ACTIVE", "SUSPENDED"})
+	@DisplayName("활성·정지 회원의 닉네임을 제출하면 409 AUTH_409_2를 반환한다")
+	void rejectsNicknamesTakenByActiveOrSuspendedMembers(UserStatus ownerStatus) throws Exception {
 		// 다른 회원이 쓰는 닉네임을 준비하고 점유자 상태를 바꾼다.
 		Long ownerId = saveMember("profile-update-nickname-owner", "Reserved", null);
 		jdbc.update("UPDATE users SET status = ? WHERE id = ?", ownerStatus.name(), ownerId);
@@ -161,6 +169,27 @@ class ProfileUpdateIntegrationTest {
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.code").value("AUTH_409_2"));
 		assertThat(storedMember(memberId)).isEqualTo(memberBefore);
+		assertThat(storedMember(ownerId)).isEqualTo(ownerBefore);
+	}
+
+	@Test
+	@DisplayName("탈퇴한 회원이 쓰던 닉네임으로 수정해도 탈퇴 회원의 정보는 바뀌지 않는다")
+	void acceptsNicknameReleasedByDeletedMember() throws Exception {
+		// 원래 소유자의 실제 탈퇴가 커밋된 직후 다른 회원이 같은 닉네임을 사용한다.
+		Long ownerId = saveMember("83080001", "Reserved", null);
+		when(kakao.unlink(83080001L)).thenReturn(KakaoUnlinkResult.UNLINKED);
+		mvc.perform(post("/api/v1/auth/delete").header(HttpHeaders.AUTHORIZATION, authorizationFor("83080001"))
+						.contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isOk());
+		verify(kakao).unlink(83080001L);
+		Map<String, Object> ownerBefore = storedMember(ownerId);
+		assertThat(ownerBefore).containsEntry("status", "DELETED").containsEntry("nickname", null);
+
+		// 같은 닉네임과 새 전화번호가 요청자에게만 반영되는지 확인한다.
+		mvc.perform(updateRequest().part(textPart("nickname", "Reserved"), textPart("phone", NEW_PHONE)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.nickname").value("Reserved"));
+		assertSavedProfile("Reserved", NEW_PHONE);
 		assertThat(storedMember(ownerId)).isEqualTo(ownerBefore);
 	}
 

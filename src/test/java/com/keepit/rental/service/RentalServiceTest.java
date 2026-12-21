@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.keepit.clothing.entity.Clothing;
@@ -31,16 +32,19 @@ import com.keepit.rental.entity.RentalStatus;
 import com.keepit.rental.entity.RentalStatusLog;
 import com.keepit.rental.entity.TradeMethod;
 import com.keepit.rental.exception.RentalErrorCode;
+import com.keepit.rental.exception.RentalException;
 import com.keepit.rental.repository.RentalPhotoRepository;
 import com.keepit.rental.repository.RentalRepository;
 import com.keepit.rental.repository.RentalStatusLogRepository;
 import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
+import com.keepit.user.fixture.DeletedUserFixture;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -58,6 +62,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.http.HttpStatus;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -101,6 +106,10 @@ class RentalServiceTest {
 		when(supportRepository.findUser(3L)).thenReturn(Optional.of(otherBorrower));
 		when(supportRepository.findClothing(CLOTHING_ID)).thenReturn(Optional.of(clothing));
 		when(supportRepository.findClothingForUpdate(CLOTHING_ID)).thenReturn(Optional.of(clothing));
+		// 기존 신청·수락 테스트에서는 잠금 시점에도 양쪽 회원이 활동 중이다.
+		when(supportRepository.lockUserStatuses(List.of(2L))).thenReturn(Map.of(2L, UserStatus.ACTIVE));
+		when(supportRepository.lockUserStatuses(List.of(1L, 2L)))
+				.thenReturn(Map.of(1L, UserStatus.ACTIVE, 2L, UserStatus.ACTIVE));
 		when(supportRepository.findUnavailablePeriods(CLOTHING_ID)).thenReturn(List.of());
 		when(rentalRepository.findAllByClothingIdAndStatusIn(eq(CLOTHING_ID), anyCollection())).thenReturn(List.of());
 		when(rentalRepository.findClothingIdById(any())).thenReturn(Optional.of(CLOTHING_ID));
@@ -153,6 +162,29 @@ class RentalServiceTest {
 
 	@Nested
 	class 신청 {
+
+		@Test
+		void 옷을_잠근_뒤_신청자만_잠그고_신청을_저장한다() {
+			rentalService.request(2L, CLOTHING_ID, period(20, 22), TradeMethod.DIRECT, true);
+
+			// 옷과 신청자의 잠금을 모두 얻어야 탈퇴와 신청이 엇갈리지 않는다.
+			InOrder order = inOrder(supportRepository, rentalRepository);
+			order.verify(supportRepository).findClothingForUpdate(CLOTHING_ID);
+			order.verify(supportRepository).lockUserStatuses(List.of(2L));
+			order.verify(rentalRepository).save(any(Rental.class));
+		}
+
+		@Test
+		void 신청자_엔티티가_활성이어도_잠금_조회에서_탈퇴했으면_신청을_저장하지_않는다() {
+			// 캐시된 회원과 잠근 행의 상태가 다른 상황을 재현한다.
+			when(supportRepository.lockUserStatuses(List.of(2L))).thenReturn(Map.of(2L, UserStatus.DELETED));
+
+			assertThatThrownBy(() -> rentalService.request(2L, CLOTHING_ID, period(20, 22), TradeMethod.DIRECT, true))
+					.isInstanceOfSatisfying(RentalException.class, e ->
+							assertThat(e.getResponseCode().getCode()).isEqualTo("RENTAL_409_8"));
+			verify(rentalRepository, never()).save(any());
+			verifyNoInteractions(statusLogRepository);
+		}
 
 		@Test
 		void 신청하면_대여와_처음_이력을_저장한다() {
@@ -240,6 +272,57 @@ class RentalServiceTest {
 
 	@Nested
 	class 수락 {
+
+		@Test
+		void 옷과_신청을_읽은_다음_두_참여자를_잠그고_수락한다() {
+			Rental target = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+			rentalService.accept(1L, 1L);
+
+			// 옷을 먼저 잠그고, 신청을 읽은 뒤 참여자 상태가 확인되어야 이력을 저장한다.
+			InOrder order = inOrder(supportRepository, rentalRepository, statusLogRepository);
+			order.verify(supportRepository).findClothingForUpdate(CLOTHING_ID);
+			order.verify(rentalRepository).findById(1L);
+			order.verify(supportRepository).lockUserStatuses(List.of(1L, 2L));
+			order.verify(statusLogRepository).saveAll(anyIterable());
+		}
+
+		@ParameterizedTest
+		@ValueSource(longs = {1L, 2L})
+		void 잠근_주인이나_대여자가_탈퇴했으면_수락과_다른_신청의_무효화를_막는다(Long deletedId) {
+			// 두 참여자의 엔티티는 여전히 ACTIVE지만 잠금 조회 결과만 DELETED로 둔다.
+			Rental target = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			Rental overlapping = requested(2L, otherBorrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+			givenPendingRequests(target, overlapping);
+			when(supportRepository.lockUserStatuses(List.of(1L, 2L)))
+					.thenReturn(Map.of(deletedId, UserStatus.DELETED, 3L - deletedId, UserStatus.ACTIVE));
+
+			assertThatThrownBy(() -> rentalService.accept(1L, 1L))
+					.isInstanceOfSatisfying(RentalException.class, e -> {
+						assertThat(e.getResponseCode().getHttpStatus()).isEqualTo(HttpStatus.CONFLICT);
+						assertThat(e.getResponseCode().getCode()).isEqualTo("RENTAL_409_8");
+						assertThat(e.getMessage()).isEqualTo("거래 참여자의 회원 상태로 인해 거래를 진행할 수 없습니다.");
+					});
+			assertThat(target.getStatus()).isEqualTo(RentalStatus.REQUESTED);
+			assertThat(target.getAcceptedAt()).isNull();
+			assertThat(overlapping.getStatus()).isEqualTo(RentalStatus.REQUESTED);
+			verifyNoInteractions(statusLogRepository);
+		}
+
+		@Test
+		void 제삼자에게는_참여자_탈퇴_여부를_조회하지_않고_권한_오류를_반환한다() {
+			// 잠금 결과가 탈퇴여도 권한 없는 요청에는 기존 403이 우선한다.
+			Rental target = requested(1L, borrower, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
+			when(supportRepository.lockUserStatuses(List.of(1L, 2L)))
+					.thenReturn(Map.of(1L, UserStatus.ACTIVE, 2L, UserStatus.DELETED));
+
+			assertError(() -> rentalService.accept(3L, 1L), RentalErrorCode.RENTAL_ACCESS_DENIED);
+			verify(supportRepository, never()).lockUserStatuses(any());
+			assertThat(target.getStatus()).isEqualTo(RentalStatus.REQUESTED);
+			verifyNoInteractions(statusLogRepository);
+		}
 
 		@Test
 		void 수락하면_옷을_잠그고_겹치는_다른_신청만_무효로_만든다() {
@@ -562,6 +645,26 @@ class RentalServiceTest {
 	}
 
 	@Nested
+	class 받은_신청 {
+
+		@Test
+		void 프로필_미완료_신청자는_탈퇴로_표시하지_않고_사진_키도_비워_둔다() {
+			// 조회 시점의 회원 상태만 비교할 수 있도록 닉네임과 사진이 없는 활성 회원을 준비한다.
+			User pending = User.builder().kakaoId("pending").build();
+			ReflectionTestUtils.setField(pending, "id", borrower.getId());
+			Rental rental = requested(1L, pending, period(20, 22), TradeMethod.DIRECT);
+			when(rentalRepository.findReceivedRequests(owner.getId(), CLOTHING_ID, null)).thenReturn(List.of(rental));
+
+			// 원래 신청자 ID와 null 값을 유지하고 URL 발급은 생략한다.
+			var request = rentalService.getReceivedRequests(owner.getId(), CLOTHING_ID, null).get(0);
+			assertThat(request.borrowerId()).isEqualTo(borrower.getId());
+			assertThat(request.borrowerNickname()).isNull();
+			assertThat(request.borrowerProfileImageKey()).isNull();
+			verifyNoInteractions(imageFileStorage);
+		}
+	}
+
+	@Nested
 	class 거래_상세 {
 
 		private static final String OWNER_PHONE = "01098765432";
@@ -640,6 +743,10 @@ class RentalServiceTest {
 			RentalDetailResponse borrowerDetail = rentalService.getDetail(2L, 1L);
 
 			// 양쪽 응답에 상대의 번호 원문과 사진 URL을 각각 돌려주는지 확인한다.
+			assertThat(ownerDetail.ownerNickname()).isEqualTo("회원1");
+			assertThat(ownerDetail.borrowerNickname()).isEqualTo("회원2");
+			assertThat(borrowerDetail.ownerNickname()).isEqualTo("회원1");
+			assertThat(borrowerDetail.borrowerNickname()).isEqualTo("회원2");
 			assertThat(ownerDetail.counterpartPhone()).isEqualTo(BORROWER_PHONE);
 			assertThat(ownerDetail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
 			assertThat(borrowerDetail.counterpartPhone()).isEqualTo(OWNER_PHONE);
@@ -704,11 +811,49 @@ class RentalServiceTest {
 			assertThat(detail.counterpartProfileImageUrl()).isEqualTo(BORROWER_PHOTO_URL);
 		}
 
+		@ParameterizedTest
+		@ValueSource(longs = {1L, 2L})
+		void 완료_7일_안에_탈퇴한_상대는_번호와_사진을_숨기고_URL을_발급하지_않는다(Long deletedId) {
+			// 거래가 끝난 다음 탈퇴한 쪽의 개인정보만 지우고, 공개 기한 직전에 조회한다.
+			Rental rental = givenAcceptedRental();
+			completeRental(rental);
+			boolean ownerLeaves = deletedId.equals(owner.getId());
+			User deleted = DeletedUserFixture.deletedUser(deletedId, COMPLETED_AT.plusDays(1));
+			ReflectionTestUtils.setField(rental, ownerLeaves ? "owner" : "borrower", deleted);
+			Clock clock = fixedClockAt(COMPLETED_AT.plusDays(7).minusSeconds(1));
+
+			// 상대 사진이 없으면 저장소에 null 키를 넘기는 호출도 없어야 한다.
+			RentalDetailResponse detail = newRentalService(clock).getDetail(ownerLeaves ? borrower.getId() : owner.getId(), 1L);
+			assertThat(detail.phoneHiddenAt()).isEqualTo(COMPLETED_AT.plusDays(7));
+			assertThat(detail.counterpartPhone()).isNull();
+			assertThat(detail.counterpartProfileImageUrl()).isNull();
+			verify(imageFileStorage, never()).getUrl(any());
+		}
+
+		@ParameterizedTest
+		@ValueSource(longs = {1L, 2L})
+		void 프로필_미완료_상대는_거래_상세에서_탈퇴로_표시하지_않는다(Long pendingId) {
+			// 탈퇴 회원과 똑같이 닉네임이 없지만 상태는 ACTIVE인 상대를 준비한다.
+			Rental rental = givenAcceptedRental();
+			boolean pendingOwner = pendingId.equals(owner.getId());
+			User pending = User.builder().kakaoId("pending").build();
+			ReflectionTestUtils.setField(pending, "id", pendingId);
+			ReflectionTestUtils.setField(rental, pendingOwner ? "owner" : "borrower", pending);
+
+			// 미등록 닉네임은 null로 유지하고 조회자의 닉네임은 바꾸지 않는다.
+			RentalDetailResponse detail = rentalService.getDetail(pendingOwner ? borrower.getId() : owner.getId(), 1L);
+			assertThat(detail.ownerNickname()).isEqualTo(pendingOwner ? null : "회원1");
+			assertThat(detail.borrowerNickname()).isEqualTo(pendingOwner ? "회원2" : null);
+			assertThat(detail.counterpartProfileImageUrl()).isNull();
+			verify(imageFileStorage, never()).getUrl(any());
+		}
+
 		@Test
 		void 탈퇴한_상대의_번호는_진행_중과_완료_직후에도_숨긴다() {
-			// 기존 번호를 보존한 대여자의 회원 상태만 탈퇴로 설정한다.
+			// 수락 직후 공개되던 번호가 대여자 탈퇴 후에는 보이지 않는지 비교한다.
 			Rental rental = givenAcceptedRental();
-			ReflectionTestUtils.setField(borrower, "status", UserStatus.DELETED);
+			assertThat(rentalService.getDetail(1L, 1L).counterpartPhone()).isEqualTo(BORROWER_PHONE);
+			ReflectionTestUtils.setField(rental, "borrower", DeletedUserFixture.deletedUser(borrower.getId(), NOW));
 
 			// 거래 상태상 공개 가능한 수락 시점과 완료 직후 모두 번호는 숨긴다.
 			assertThat(rentalService.getDetail(1L, 1L).counterpartPhone()).isNull();

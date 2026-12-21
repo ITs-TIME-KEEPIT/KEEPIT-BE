@@ -55,7 +55,10 @@ public class ClothingService {
 		LocalDateTime now = LocalDateTime.now(clock);
 		ClothingCreateValidator.validate(request, now.toLocalDate());
 
-		// 이미지 연결(bulk update)은 영속성 컨텍스트를 비우므로 다른 엔티티 조회·저장보다 먼저 한다
+		// 옷을 새로 등록할 때도 탈퇴 처리와 마찬가지로 이미지보다 회원을 먼저 잠근다.
+		imageRepository.lockActiveUploader(ownerId);
+
+		// 이미지 연결은 영속성 컨텍스트를 비우므로 지역과 옷 엔티티는 그 뒤에 읽는다.
 		List<ClothingPhotoRequest> photos = ClothingCreateValidator.photosToLink(request);
 		Map<Long, Image> images = linkImages(ownerId, photos, now);
 		Region region = findSelectableRegion(request.regionId());

@@ -13,3 +13,7 @@ server:
 logging:
   level:
     root: info
+
+# 운영 서버는 회원 탈퇴에 필요한 어드민 키를 기본값 없이 받는다.
+kakao:
+  admin-key: ${KAKAO_ADMIN_KEY}

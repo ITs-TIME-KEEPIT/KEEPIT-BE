@@ -39,6 +39,7 @@ import com.keepit.user.entity.RefreshToken;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserRole;
 import com.keepit.user.entity.UserStatus;
+import jakarta.persistence.Column;
 import jakarta.persistence.PersistenceException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -53,9 +54,10 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
- * Flyway V1 스키마 위에서 Entity 매핑을 검증한다.
+ * Flyway가 적용한 스키마 위에서 Entity 매핑을 검증한다.
  * (컨텍스트 기동 시 ddl-auto: validate로 컬럼 타입·누락 검증, 이후 실제 insert/select와 제약조건 검증)
  */
 @DataJpaTest
@@ -164,6 +166,65 @@ class EntityMappingTest {
 		User foundOwner = em.find(User.class, owner.getId());
 		assertThat(foundOwner.getRole()).isEqualTo(UserRole.USER);
 		assertThat(foundOwner.getStatus()).isEqualTo(UserStatus.ACTIVE);
+	}
+
+	@Test
+	@DisplayName("탈퇴 회원은 카카오 ID가 NULL인 상태로 저장하고 조회할 수 있다")
+	void mapsNullableKakaoIdForDeletedUsers() throws NoSuchFieldException {
+		// DB가 NULL을 허용해도 JPA가 먼저 저장을 막지 않도록 매핑을 확인한다.
+		assertThat(User.class.getDeclaredField("kakaoId").getAnnotation(Column.class).nullable()).isTrue();
+
+		// 탈퇴 처리 로직과 따로 검증하기 위해 개인 정보가 없는 탈퇴 회원을 직접 구성한다.
+		User deleted = User.builder().build();
+		ReflectionTestUtils.setField(deleted, "status", UserStatus.DELETED);
+		ReflectionTestUtils.setField(deleted, "deletedAt", NOW);
+		Long id = em.persistAndFlush(deleted).getId();
+		em.clear();
+
+		User saved = em.find(User.class, id);
+		assertThat(saved.getStatus()).isEqualTo(UserStatus.DELETED);
+		assertThat(saved.getKakaoId()).isNull();
+	}
+
+	@Test
+	@DisplayName("UserDeleteReasonRecord는 기타 사유 500자와 탈퇴 날짜를 그대로 읽는다")
+	void mapsUserDeleteReasonRecord() {
+		// JPA가 잘못된 컬럼에 쓰고 같은 컬럼을 읽어도 통과하는 일을 막기 위해 SQL로 저장한다.
+		String detail = "가".repeat(500);
+		jdbc.update("""
+				INSERT INTO user_delete_reasons (reason_code, reason_detail, deleted_on)
+				VALUES ('ETC', ?, ?)
+				""", detail, NOW.toLocalDate());
+
+		// 같은 트랜잭션에서 방금 저장한 행을 엔티티 속성으로 조회한다.
+		Long id = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+		Object[] saved = em.getEntityManager().createQuery("""
+				SELECT r.reasonCode, r.reasonDetail, r.deletedOn FROM UserDeleteReasonRecord r WHERE r.id = :id
+				""", Object[].class).setParameter("id", id).getSingleResult();
+		assertThat(saved[0]).hasToString("ETC");
+		assertThat(saved[1]).isEqualTo(detail);
+		assertThat(saved[2]).isEqualTo(NOW.toLocalDate());
+	}
+
+	@Test
+	@DisplayName("FileDeletionTask는 파일 키와 시도 횟수, 재시도·중단 시각을 구분해 읽는다")
+	void mapsFileDeletionTask() {
+		// 각 시각을 다르게 저장해 컬럼이 뒤바뀌거나 마이크로초가 유실되는지 확인한다.
+		LocalDateTime nextAttemptAt = NOW.plusMinutes(80);
+		LocalDateTime stoppedAt = nextAttemptAt.plusNanos(123_456_000);
+		jdbc.update("""
+				INSERT INTO file_deletion_tasks
+				    (image_key, attempt_count, next_attempt_at, stopped_at, created_at, updated_at)
+				VALUES ('profile/A.jpg', 5, ?, ?, ?, ?)
+				""", nextAttemptAt, stoppedAt, NOW, stoppedAt.plusSeconds(1));
+
+		// 재시도 대상에서 제외된 작업도 중단 시각을 포함해 조회할 수 있어야 한다.
+		Long id = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+		Object[] saved = em.getEntityManager().createQuery("""
+				SELECT t.imageKey, t.attemptCount, t.nextAttemptAt, t.stoppedAt, t.createdAt, t.updatedAt
+				FROM FileDeletionTask t WHERE t.id = :id
+				""", Object[].class).setParameter("id", id).getSingleResult();
+		assertThat(saved).containsExactly("profile/A.jpg", 5, nextAttemptAt, stoppedAt, NOW, stoppedAt.plusSeconds(1));
 	}
 
 	@Test

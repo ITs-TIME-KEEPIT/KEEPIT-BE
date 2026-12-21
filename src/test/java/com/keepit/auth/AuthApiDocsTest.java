@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.keepit.auth.controller.KakaoLoginController;
 import com.keepit.auth.controller.LogoutController;
+import com.keepit.auth.controller.UserDeleteController;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.auth.service.KakaoLoginService;
 import com.keepit.auth.service.LoginTokenService;
@@ -14,12 +15,15 @@ import com.keepit.global.config.SwaggerConfig;
 import com.keepit.global.response.code.BaseResponseCode;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
-import com.keepit.user.controller.ProfileController;
+import com.keepit.user.controller.UserController;
+import com.keepit.user.entity.UserDeleteReason;
 import com.keepit.user.service.ProfileService;
+import com.keepit.user.service.UserDeleteService;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.hamcrest.Matchers;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springdoc.core.configuration.SpringDocConfiguration;
 import org.springdoc.core.properties.SpringDocConfigProperties;
@@ -33,11 +37,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest({KakaoLoginController.class, LogoutController.class, ProfileController.class})
+@WebMvcTest({KakaoLoginController.class, LogoutController.class, UserDeleteController.class, UserController.class})
 @AutoConfigureMockMvc(addFilters = false)
 @Import({SwaggerConfig.class, SpringDocConfiguration.class, SpringDocConfigProperties.class,
 		SpringDocWebMvcConfiguration.class})
 class AuthApiDocsTest {
+
+	private static final String JSON_CONTENT = "/content/application~1json";
+	private static final String DELETE_PATH = "/api/v1/auth/delete";
 
 	@Autowired
 	MockMvc mvc;
@@ -47,6 +54,7 @@ class AuthApiDocsTest {
 	@MockitoBean KakaoLoginService login;
 	@MockitoBean LoginTokenService loginTokens;
 	@MockitoBean ProfileService profileService;
+	@MockitoBean UserDeleteService userDeleteService;
 
 	@Test
 	void publicOperationsKeepTheirOwnAuthenticationExamples() throws Exception {
@@ -100,6 +108,89 @@ class AuthApiDocsTest {
 				"AUTH_403_2", AuthErrorCode.PROFILE_REQUIRED));
 		assertThat(responses.at("/401/content/application~1json/examples/GLOBAL_401/description").asString())
 				.contains("이미 로그아웃한 세션", "새 세션은 유지된다", "로그인 화면으로 이동한다");
+	}
+
+	@Test
+	@DisplayName("탈퇴 문서는 본인 인증만 요구하고 요청에는 선택 사유 두 필드만 노출한다")
+	void documentsDeleteUserSecurityAndSchema() throws Exception {
+		// 토큰에서 꺼내는 회원 ID와 세션 ID는 클라이언트 입력으로 노출하지 않는다.
+		JsonNode document = readApiDocs();
+		JsonNode operation = document.path("paths").path(DELETE_PATH).path("post");
+		assertThat(operation.path("summary").asString()).isEqualTo("회원 탈퇴");
+		assertThat(operation.path("tags")).extracting(node -> node.asString()).containsExactly("Auth");
+		assertThat(operation.path("security").size()).isOne();
+		assertThat(operation.at("/security/0").propertyNames()).containsExactly("bearerAuth");
+		assertThat(operation.at("/security/0/bearerAuth").isArray()).isTrue();
+		assertThat(operation.path("parameters").size()).isZero();
+		assertThat(operation.path("description").asString()).contains("카카오 연결", "거래 기록", "새 회원 ID");
+
+		// JSON 본문은 필수이지만 사유를 고르지 않아도 된다.
+		JsonNode body = operation.path("requestBody");
+		assertThat(body.path("required").asBoolean()).isTrue();
+		String ref = body.at(JSON_CONTENT + "/schema/$ref").asString();
+		assertThat(ref).isEqualTo("#/components/schemas/UserDeleteRequest");
+		JsonNode schema = document.at(ref.substring(1));
+		assertThat(schema.path("description").asString()).contains("회원과 연결하지 않고");
+		assertThat(schema.path("required").size()).isZero();
+		JsonNode properties = schema.path("properties");
+		assertThat(properties.propertyNames()).containsExactlyInAnyOrder("reasonCode", "reasonDetail");
+
+		// 문자열 코드와 앱 표시 문구가 실제 사유 목록과 일치하는지 확인한다.
+		JsonNode code = properties.path("reasonCode");
+		assertThat(code.path("type").asString()).isEqualTo("string");
+		assertThat(code.path("enum")).extracting(node -> node.asString()).containsExactlyInAnyOrder(
+				"NO_DESIRED_CLOTHES", "RENTAL_PROCESS_DIFFICULT", "USING_ANOTHER_SERVICE", "ETC");
+		for (UserDeleteReason reason : UserDeleteReason.values()) {
+			assertThat(code.path("description").asString()).contains(reason.name(), reason.getLabel());
+		}
+		JsonNode detail = properties.path("reasonDetail");
+		assertThat(detail.path("type").asString()).isEqualTo("string");
+		assertThat(detail.path("maxLength").asInt()).isEqualTo(500);
+		assertThat(detail.path("description").asString()).contains("reasonCode", "ETC", "일 때만 저장", "무시");
+	}
+
+	@Test
+	@DisplayName("탈퇴 요청 예시는 직접 입력과 코드만 보낸 경우, 사유 없는 빈 JSON 객체를 구분한다")
+	void documentsDeleteUserRequestExamples() throws Exception {
+		// 실제 요청 예시는 문자열이 아닌 JSON 객체여야 한다.
+		JsonNode operation = readApiDocs().path("paths").path(DELETE_PATH).path("post");
+		JsonNode examples = operation.at("/requestBody" + JSON_CONTENT + "/examples");
+		assertThat(examples.propertyNames()).containsExactlyInAnyOrder("ETC", "CODE_ONLY", "NO_REASON");
+		JsonNode etc = examples.at("/ETC/value");
+		assertThat(etc.propertyNames()).containsExactlyInAnyOrder("reasonCode", "reasonDetail");
+		assertThat(etc.path("reasonCode").asString()).isEqualTo("ETC");
+		assertThat(etc.path("reasonDetail").asString()).isNotBlank();
+		JsonNode codeOnly = examples.at("/CODE_ONLY/value");
+		assertThat(codeOnly.propertyNames()).containsExactly("reasonCode");
+		assertThat(codeOnly.path("reasonCode").asString()).isEqualTo("NO_DESIRED_CLOTHES");
+
+		// 빈 객체가 예시 직렬화 과정에서 사라지거나 null로 바뀌지 않아야 한다.
+		JsonNode noReason = examples.at("/NO_REASON/value");
+		assertThat(noReason.isObject()).isTrue();
+		assertThat(noReason.size()).isZero();
+	}
+
+	@Test
+	@DisplayName("탈퇴 문서는 캐시 금지 헤더와 data가 null인 성공 예시, 상태별 오류를 제공한다")
+	void documentsDeleteUserResponses() throws Exception {
+		// data 키가 누락된 경우와 명시적인 JSON null을 구별한다.
+		JsonNode responses = readApiDocs().path("paths").path(DELETE_PATH).at("/post/responses");
+		JsonNode success = responses.path("200");
+		assertThat(success.at("/headers/Cache-Control/schema/example").asString()).isEqualTo("no-store");
+		JsonNode example = success.at(JSON_CONTENT + "/examples/SUCCESS_200/value");
+		assertThat(example.path("success").asBoolean()).isTrue();
+		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");
+		assertThat(example.path("httpStatus").asInt()).isEqualTo(200);
+		assertThat(example.path("data").isNull()).isTrue();
+
+		// 탈퇴 전용 오류와 자동으로 추가되는 인증 오류를 함께 검사한다.
+		assertErrorExamples(responses, 400, "USER_400_2", "GLOBAL_400_2");
+		assertErrorExamples(responses, 401, "GLOBAL_401");
+		assertErrorExamples(responses, 403, "AUTH_403_1", "AUTH_403_2");
+		assertErrorExamples(responses, 409, "USER_409_1", "USER_409_2");
+		assertErrorExamples(responses, 502, "USER_502_1");
+		assertThat(responses.at("/502" + JSON_CONTENT + "/examples/USER_502_1/description").asString())
+				.contains("로그인 상태를 유지", "다시 요청");
 	}
 
 	@Test
@@ -262,6 +353,25 @@ class AuthApiDocsTest {
 		assertThat(responses.path("409").at("/content/application~1json/examples/AUTH_409_2/description").asString())
 				.contains("대소문자").doesNotContain("악센트");
 		assertErrorExamples(responses.path("500"), Map.of("IMAGE_500_1", ImageErrorCode.IMAGE_UPLOAD_FAILED));
+	}
+
+	private JsonNode readApiDocs() throws Exception {
+		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray();
+		return json.readTree(response);
+	}
+
+	private static void assertErrorExamples(JsonNode responses, int statusCode, String... codes) {
+		// 상태별 예시 이름과 본문의 코드가 모두 실제 오류와 일치해야 한다.
+		JsonNode content = responses.path(Integer.toString(statusCode)).at(JSON_CONTENT);
+		assertThat(content.at("/schema/$ref").asString()).isEqualTo("#/components/schemas/ErrorResponse");
+		JsonNode examples = content.path("examples");
+		assertThat(examples.propertyNames()).containsExactlyInAnyOrder(codes);
+		for (String code : codes) {
+			JsonNode value = examples.path(code).path("value");
+			assertThat(value.path("code").asString()).isEqualTo(code);
+			assertThat(value.path("httpStatus").asInt()).isEqualTo(statusCode);
+		}
 	}
 
 	private void assertErrorExamples(JsonNode response, Map<String, BaseResponseCode> expected) {

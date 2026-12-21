@@ -57,7 +57,7 @@ public class ProfileService {
 		// 등록과 같은 규칙으로 닉네임을 정규화하고 잘못된 입력은 조회 전에 거절한다.
 		String cleanNickname = normalizeNickname(nickname);
 
-		// 탈퇴·정지 회원의 닉네임도 계속 점유되므로 모든 회원을 대상으로 조회한다.
+		// 탈퇴하면 닉네임이 즉시 해제되고 정지 회원의 닉네임은 계속 남는다.
 		return new NicknameAvailabilityResponse(userRepository.nicknameExists(cleanNickname) == 0);
 	}
 
@@ -76,14 +76,21 @@ public class ProfileService {
 		String cleanNickname = normalizeNickname(nickname);
 		validatePhone(phone);
 
-		// 동시에 제출한 요청이나 발급 이후 정지·탈퇴된 계정을 다시 검사한다.
+		// 회원 행을 잠근 뒤 탈퇴 여부를 확인해 옛 계정의 프로필 등록을 막는다.
 		User user = userRepository.lockById(identity.memberId()).orElseThrow(() -> new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN));
+		if (user.getStatus() == UserStatus.DELETED) {
+			throw new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN);
+		}
+
+		// 토큰 발급 후 정지되었거나 다른 요청이 이미 등록을 마쳤는지 확인한다.
 		if (user.getStatus() == UserStatus.SUSPENDED) {
 			throw new BaseException(AuthErrorCode.SUSPENDED);
 		}
 		if (user.getStatus() == UserStatus.ACTIVE && user.isProfileComplete()) {
 			throw new BaseException(AuthErrorCode.PROFILE_COMPLETED);
 		}
+
+		// 토큰을 발급할 때와 가입 정보가 달라졌으면 새 등록 토큰을 요구한다.
 		if (!user.registrationContext().equals(identity.registration())) {
 			throw new BaseException(AuthErrorCode.INVALID_SIGNUP_TOKEN);
 		}
@@ -95,10 +102,7 @@ public class ProfileService {
 
 		// 사진은 선택이며, 프로필 갱신과 토큰 해시 저장을 함께 커밋한다.
 		String key = hasSelectedImage(image) ? imageFileStorage.store(image, "profiles") : null;
-		if (user.getStatus() == UserStatus.DELETED) {
-			// 재가입 전 기기에서 보관한 토큰은 이전 로그인 행을 가리키도록 한다.
-			loginTokenService.endPreviousSession(user.getId());
-		}
+
 		// 두 동의에 같은 서버 시각을 사용하고 프로필과 함께 저장한다.
 		LocalDateTime agreedAt = LocalDateTime.now(clock);
 		user.completeProfile(cleanNickname, phone, key);
