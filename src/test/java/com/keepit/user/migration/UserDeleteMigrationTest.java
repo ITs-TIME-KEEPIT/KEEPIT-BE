@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
+import org.assertj.core.groups.Tuple;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +33,7 @@ class UserDeleteMigrationTest {
 	private static JdbcTemplate jdbc;
 	private static Map<String, Object> activeBefore;
 	private static Map<String, Object> deletedBefore;
+	private static List<Tuple> migratedTasks;
 
 	@BeforeAll
 	static void migrateExistingUsers() {
@@ -63,15 +66,37 @@ class UserDeleteMigrationTest {
 				""");
 		deletedBefore = jdbc.queryForMap("SELECT * FROM users WHERE id = 3");
 
-		// 탈퇴 시각이 기록되지 않은 기존 행도 제약을 적용하기 전에 정리해야 한다.
+		// 탈퇴 시각이 없는 행도 정리하되 사진 키가 NULL이거나 빈 문자열이면 삭제 작업을 만들지 않는다.
 		jdbc.update("""
-				INSERT INTO users (id, kakao_id, role, status, deleted_at, created_at, updated_at)
-				VALUES (4, 'undated-id', 'USER', 'DELETED', NULL, NOW(6), NOW(6))
+				INSERT INTO users (id, kakao_id, role, status, profile_image_key, deleted_at, created_at, updated_at)
+				VALUES (4, 'undated-id', 'USER', 'DELETED', NULL, NULL, NOW(6), NOW(6)),
+				       (5, 'empty-key-id', 'USER', 'DELETED', '', NOW(6), NOW(6), NOW(6))
+				""");
+
+		// 같은 파일은 한 번만 등록하고 대소문자가 다른 저장소 키는 별도로 보존해야 한다.
+		jdbc.update("""
+				INSERT INTO users (id, kakao_id, role, status, profile_image_key, created_at, updated_at)
+				VALUES (6, 'duplicate-key-id', 'USER', 'DELETED', 'profiles/legacy.jpg', NOW(6), NOW(6)),
+				       (7, 'case-key-id', 'USER', 'DELETED', 'profiles/Legacy.jpg', NOW(6), NOW(6))
 				""");
 
 		// 이후 버전의 변경이 검증에 섞이지 않도록 V10까지만 적용한다.
 		var result = Flyway.configure().dataSource(dataSource).target("10").load().migrate();
 		assertThat(result.targetSchemaVersion).isEqualTo("10");
+
+		// 다른 테스트가 작업을 추가하기 전에 V10 적용 직후의 작업과 처리 가능 여부를 기록한다.
+		migratedTasks = jdbc.query("""
+				SELECT image_key, attempt_count, stopped_at IS NULL AND next_attempt_at <= NOW(6) AS due
+				FROM file_deletion_tasks
+				""", (row, index) -> tuple(row.getString("image_key"), row.getInt("attempt_count"), row.getBoolean("due")));
+	}
+
+	@Test
+	@DisplayName("V10은 사진 키가 있는 기존 탈퇴 회원의 사진만 즉시 삭제할 작업으로 등록한다")
+	void queuesOnlyLegacyDeletedUsersProfileImages() {
+		// 활성 회원과 빈 키는 제외하고 탈퇴 회원의 서로 다른 키마다 첫 시도가 가능한 작업만 남긴다.
+		assertThat(migratedTasks).containsExactlyInAnyOrder(
+				tuple("profiles/legacy.jpg", 0, true), tuple("profiles/Legacy.jpg", 0, true));
 	}
 
 	@Test
@@ -193,9 +218,10 @@ class UserDeleteMigrationTest {
 		jdbc.update(insert, "profile/a.jpg");
 		assertRejected(DUPLICATE_KEY, "uk_file_deletion_tasks_image_key", insert, "profile/A.jpg");
 
-		// 새 작업은 아직 실패하거나 중단된 적이 없어 두 건 모두 재시도 대상이다.
+		// V10이 등록한 작업을 제외하고 방금 추가한 두 키의 초기 상태만 확인한다.
 		assertThat(jdbc.queryForObject("""
-				SELECT COUNT(*) FROM file_deletion_tasks WHERE attempt_count = 0 AND stopped_at IS NULL
+				SELECT COUNT(*) FROM file_deletion_tasks
+				WHERE image_key IN ('profile/A.jpg', 'profile/a.jpg') AND attempt_count = 0 AND stopped_at IS NULL
 				""", Integer.class)).isEqualTo(2);
 	}
 
