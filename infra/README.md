@@ -145,6 +145,7 @@ PR이 `develop`에 병합되어 push 이벤트가 발생하면 `.github/workflow
 | `AWS_REGION` | 예 | `ap-northeast-2` |
 | `AWS_S3_BUCKET` | 예 | Terraform `s3_bucket_name` 출력 |
 | `KAKAO_APP_ID` | 선택 | 다른 카카오 앱을 쓸 때 해당 숫자 ID. 기본값은 `1659627` |
+| `KAKAO_ADMIN_KEY` | 예 | 회원 탈퇴 시 카카오 연결을 끊는 앱 어드민 키. 서버에서만 사용하며 클라이언트에 노출하지 않습니다. |
 
 `DB_URL`은 `docker-compose.dev.yml`에서 `jdbc:mysql://mysql:3306/keepit?...`으로 고정하므로 더 이상 Secret으로 받지 않습니다. 기존 `DB_URL` Secret은 지워도 됩니다.
 `DB_USERNAME`·`DB_PASSWORD`는 MySQL 데이터 디렉터리가 비어 있는 **최초 초기화 때만** 계정 생성에 쓰입니다. 초기화가 끝난 뒤 Secret만 바꾸면 MySQL 계정은 바뀌지 않으므로, MySQL에서 먼저 바꾼 뒤 Secret을 갱신하고 배포합니다.
