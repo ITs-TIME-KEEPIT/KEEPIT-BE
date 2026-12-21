@@ -8,6 +8,9 @@ kakao:
 # 테스트 중 미연결 사진 정리 스케줄이 실행되지 않게 끈다("-" = cron 비활성, #72)
 keepit.image.cleanup-cron: "-"
 
+# 테스트가 정한 시각에만 파일 삭제를 실행하도록 자동 재시도를 끈다.
+keepit.image.file-deletion-retry-cron: "-"
+
 # 테스트 중 신청 자동 만료 스케줄이 실행되지 않게 끈다("-" = cron 비활성, #44)
 keepit.rental.expire-cron: "-"
 
