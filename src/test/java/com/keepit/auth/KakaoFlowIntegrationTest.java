@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -24,8 +27,10 @@ import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.global.exception.GlobalExceptionHandler;
 import com.keepit.global.s3.FileUploader;
 import com.keepit.global.oauth.kakao.KakaoOAuthClient;
+import com.keepit.global.oauth.kakao.KakaoUnlinkResult;
 import com.keepit.global.oauth.kakao.dto.KakaoTokenInfo;
 import com.keepit.global.security.jwt.JwtTokenProvider;
+import com.keepit.user.controller.UserController;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.fixture.DeletedUserFixture;
@@ -43,6 +48,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -55,6 +61,7 @@ import org.springframework.security.web.method.annotation.AuthenticationPrincipa
 import org.springframework.security.web.method.annotation.CurrentSecurityContextArgumentResolver;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.mock.web.MockMultipartFile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -74,11 +81,12 @@ class KakaoFlowIntegrationTest {
 	@Autowired MockMvc mvc;
 	@Autowired JwtTokenProvider jwt;
 	@Autowired UserRepository users;
-	@Autowired RefreshTokenRepository tokens;
+	@MockitoSpyBean RefreshTokenRepository tokens;
 	@Autowired JdbcTemplate jdbc;
 	@Autowired PlatformTransactionManager transactionManager;
 	@Autowired KakaoMemberService members;
 	@Autowired LogoutController logoutController;
+	@Autowired UserController userController;
 	@Autowired GlobalExceptionHandler exceptionHandler;
 	@MockitoBean KakaoOAuthClient kakao;
 	@Autowired JsonMapper json;
@@ -86,6 +94,7 @@ class KakaoFlowIntegrationTest {
 
 	private static final String REFRESH = "/api/v1/auth/kakao/refresh";
 	private static final String LOGOUT = "/api/v1/auth/logout";
+	private static final String DELETE_USER = "/api/v1/users/me/delete";
 
 	private ResultActions login(long kakaoId) throws Exception {
 		String token = "sdk-token-" + kakaoId;
@@ -248,6 +257,107 @@ class KakaoFlowIntegrationTest {
 		// 회원을 활성 상태로 복구하면 현재 토큰으로 재발급할 수 있다.
 		jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?", user.getId());
 		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, current)).andExpect(status().isOk());
+	}
+
+	@Test
+	@DisplayName("한 기기에서 탈퇴하면 두 기기의 액세스 토큰과 마지막 리프레시 토큰이 무효가 된다")
+	void deletionRevokesTokensOnBothDevices() throws Exception {
+		User user = users.saveAndFlush(User.builder().kakaoId("83060101").nickname("탈퇴두기기").phone("01012345678").build());
+		String first = authenticatedLogin(83060101).path("accessToken").asString();
+		var second = authenticatedLogin(83060101);
+		String secondAccess = second.path("accessToken").asString();
+		assertThat(first).isNotEqualTo(secondAccess);
+		for (String access : List.of(first, secondAccess)) {
+			getClothes(access).andExpect(status().isOk());
+		}
+
+		// 첫 기기의 액세스 토큰으로 두 기기가 공유하는 세션을 종료한다.
+		when(kakao.unlink(83060101L)).thenReturn(KakaoUnlinkResult.UNLINKED);
+		mvc.perform(post(DELETE_USER).header(HttpHeaders.AUTHORIZATION, "Bearer " + first)
+						.contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isOk());
+		verify(kakao).unlink(83060101L);
+		assertThat(tokens.findByUserId(user.getId())).isEmpty();
+		assertThat(users.findById(user.getId()).orElseThrow().getStatus()).isEqualTo(UserStatus.DELETED);
+
+		// 필터의 액세스 토큰 검증과 리프레시 API의 세션 검증을 각각 확인한다.
+		for (String access : List.of(first, secondAccess)) {
+			getClothes(access).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		}
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + second.path("refreshToken").asString()))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_401_3"));
+	}
+
+	@Test
+	@DisplayName("옛 세션에서 인증을 마친 탈퇴 요청이 재로그인 뒤 도착해도 새 계정 정보와 세션은 유지된다")
+	void delayedDeletionCannotRevokeNewSession() throws Exception {
+		User user = users.saveAndFlush(User.builder().kakaoId("83060102").nickname("탈퇴지연").phone("01012345678").build());
+		String oldAccess = authenticatedLogin(83060102).path("accessToken").asString();
+		Long oldSession = jwt.readRequestIdentity(oldAccess).orElseThrow().sessionId();
+		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + oldAccess)).andExpect(status().isOk());
+		var newLogin = authenticatedLogin(83060102);
+		Long newSession = tokens.findByUserId(user.getId()).orElseThrow().getId();
+		assertThat(newSession).isNotEqualTo(oldSession);
+		var before = jdbc.queryForMap("SELECT * FROM users WHERE id = ?", user.getId());
+
+		// 필터를 다시 통과시키지 않고 인증 시점의 principal과 세션 ID를 컨트롤러에 전달한다.
+		var delayed = standaloneSetup(userController).setControllerAdvice(exceptionHandler)
+				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver(), new CurrentSecurityContextArgumentResolver())
+				.build();
+		var authentication = UsernamePasswordAuthenticationToken.authenticated(user.getId(), null,
+				List.of(new SimpleGrantedAuthority("ROLE_USER")));
+		authentication.setDetails(oldSession);
+		SecurityContextHolder.getContext().setAuthentication(authentication);
+		try {
+			delayed.perform(post(DELETE_USER).contentType(MediaType.APPLICATION_JSON).content("{}"))
+					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+
+		// 새 세션의 액세스와 갱신이 모두 가능해야 한다.
+		verify(kakao, never()).unlink(anyLong());
+		assertThat(jdbc.queryForMap("SELECT * FROM users WHERE id = ?", user.getId())).isEqualTo(before);
+		assertThat(tokens.findByUserId(user.getId()).orElseThrow().getId()).isEqualTo(newSession);
+		getClothes(newLogin.path("accessToken").asString()).andExpect(status().isOk());
+		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + newLogin.path("refreshToken").asString()))
+				.andExpect(status().isOk());
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {0, 2})
+	@DisplayName("세션 삭제가 한 건이 아니면 알림·사유·파일 삭제 작업을 롤백하고 카카오 호출 전에 401을 반환한다")
+	void failedSessionDeletionRollsBackCleanup(int deletedRows) throws Exception {
+		long kakaoId = 83060103L + deletedRows;
+		String key = "profiles/withdraw-session-failure-" + deletedRows + ".jpg";
+		User user = users.saveAndFlush(User.builder().kakaoId(Long.toString(kakaoId)).nickname("탈퇴롤백" + deletedRows)
+				.phone("01012345678").profileImageKey(key).build());
+		Long userId = user.getId();
+		String token = authenticatedLogin(kakaoId).path("accessToken").asString();
+		Long sessionId = tokens.findByUserId(userId).orElseThrow().getId();
+		jdbc.update("""
+				INSERT INTO notifications (user_id, type, created_at, updated_at)
+				VALUES (?, 'ADMIN_STATUS_CHANGED', NOW(6), NOW(6))
+				""", userId);
+		var before = jdbc.queryForMap("SELECT * FROM users WHERE id = ?", userId);
+		var session = jdbc.queryForMap("SELECT * FROM refresh_tokens WHERE user_id = ?", userId);
+		var notifications = jdbc.queryForList("SELECT * FROM notifications WHERE user_id = ?", userId);
+
+		// 실제 필터를 통과한 뒤 조건부 DELETE의 결과만 바꿔 앞선 DB 변경이 되돌아가는지 본다.
+		doReturn(deletedRows).when(tokens).deleteSessionByUserIdAndId(userId, sessionId);
+		mvc.perform(post(DELETE_USER).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"reasonCode\":\"ETC\",\"reasonDetail\":\"세션삭제실패검증\"}"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_401"));
+		verify(tokens).deleteSessionByUserIdAndId(userId, sessionId);
+		verify(kakao, never()).unlink(anyLong());
+		verify(uploader, never()).delete(any());
+		assertThat(jdbc.queryForMap("SELECT * FROM users WHERE id = ?", userId)).isEqualTo(before);
+		assertThat(jdbc.queryForMap("SELECT * FROM refresh_tokens WHERE user_id = ?", userId)).isEqualTo(session);
+		assertThat(jdbc.queryForList("SELECT * FROM notifications WHERE user_id = ?", userId)).isEqualTo(notifications);
+		assertThat(jdbc.queryForList("SELECT id FROM user_delete_reasons WHERE reason_detail = '세션삭제실패검증'")).isEmpty();
+		assertThat(jdbc.queryForList("SELECT id FROM file_deletion_tasks WHERE image_key = ?", key)).isEmpty();
+		getClothes(token).andExpect(status().isOk());
 	}
 
 	@Test

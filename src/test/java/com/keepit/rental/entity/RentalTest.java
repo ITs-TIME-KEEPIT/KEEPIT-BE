@@ -8,6 +8,7 @@ import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.rental.exception.RentalErrorCode;
+import com.keepit.rental.exception.RentalException;
 import com.keepit.user.entity.User;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -295,6 +296,37 @@ class RentalTest {
 			assertThat(log.getActorType()).isEqualTo(ActorType.SYSTEM);
 			assertThat(log.getActor()).isNull();
 			assertThat(log.getReason()).isNotBlank();
+		}
+
+		@Test
+		void 주인_탈퇴로_신청을_무효화하면_탈퇴_사실을_드러내지_않는_시스템_이력을_남긴다() {
+			// 대기 신청을 기간 중복과 구분되는 사유로 종료한다.
+			Rental rental = requested();
+			RentalStatusLog log = rental.invalidateByUserDelete();
+
+			// 주인이 직접 취소한 거래로 기록하지 않고 시스템이 처리한 무효 이력만 남긴다.
+			assertThat(rental.getStatus()).isEqualTo(RentalStatus.INVALIDATED);
+			assertThat(rental.getCanceledBy()).isNull();
+			assertThat(rental.getCancelReason()).isNull();
+			assertThat(log.getRental()).isSameAs(rental);
+			assertThat(log.getFromStatus()).isEqualTo(RentalStatus.REQUESTED);
+			assertThat(log.getToStatus()).isEqualTo(RentalStatus.INVALIDATED);
+			assertThat(log.getActorType()).isEqualTo(ActorType.SYSTEM);
+			assertThat(log.getActor()).isNull();
+			assertThat(log.getReason()).isEqualTo("대여할 수 없는 옷으로 변경됨");
+		}
+
+		@ParameterizedTest(name = "{0} 상태는 주인 탈퇴로 무효화할 수 없다")
+		@EnumSource(value = RentalStatus.class, mode = EnumSource.Mode.EXCLUDE, names = "REQUESTED")
+		void 대기_신청이_아니면_탈퇴로_무효화할_수_없다(RentalStatus status) {
+			// 이미 처리된 신청은 어떤 상태에서도 덮어쓰지 않는다.
+			Rental rental = requested();
+			ReflectionTestUtils.setField(rental, "status", status);
+
+			assertThatThrownBy(rental::invalidateByUserDelete)
+					.isInstanceOf(RentalException.class)
+					.extracting("responseCode").isEqualTo(RentalErrorCode.INVALID_RENTAL_STATUS);
+			assertThat(rental.getStatus()).isEqualTo(status);
 		}
 
 		@Test

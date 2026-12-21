@@ -9,11 +9,13 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -51,6 +53,26 @@ public interface ClothingRepository extends JpaRepository<Clothing, Long>, JpaSp
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select c from Clothing c where c.id = :id")
 	Optional<Clothing> findByIdForUpdate(@Param("id") Long id);
+
+	/** 탈퇴 시 잠금 전후에 비교할 수 있도록 이미 삭제한 옷까지 ID 오름차순으로 읽는다. */
+	@Query("select c.id from Clothing c where c.owner.id = :ownerId order by c.id asc")
+	List<Long> findAllIdsByOwnerId(@Param("ownerId") Long ownerId);
+
+	/** 옷 주인과 대여자가 서로의 옷을 빌린 경우에도 같은 순서로 옷 행만 잠근다. */
+	@Query(value = "SELECT id FROM clothes WHERE id IN (:ids) ORDER BY id ASC FOR UPDATE", nativeQuery = true)
+	List<Long> lockIdsInOrder(@Param("ids") Collection<Long> ids);
+
+	/** 신청 상태와 무관하게 거래에서 한 번이라도 참조한 옷은 물리 삭제 대상에서 제외한다. */
+	@Query("select distinct r.clothing.id from Rental r where r.clothing.id in :clothingIds")
+	Set<Long> findIdsWithRentalHistory(@Param("clothingIds") Collection<Long> clothingIds);
+
+	/** 이미 숨긴 옷의 삭제 시각은 보존하고, 벌크 변경으로 생략되는 수정 시각도 함께 기록한다. */
+	@Modifying
+	@Query("""
+			update Clothing c set c.deletedAt = :now, c.updatedAt = :now
+			where c.id in :clothingIds and c.deletedAt is null
+			""")
+	void softDeleteByIds(@Param("clothingIds") Collection<Long> clothingIds, @Param("now") LocalDateTime now);
 
 	/**
 	 * 이 옷에 주어진 상태의 대여 건이 하나라도 있는지(옷 삭제 전 진행 중 거래 확인).

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.keepit.global.config.SwaggerConfig;
 import com.keepit.user.controller.UserController;
 import com.keepit.user.service.ProfileService;
+import com.keepit.user.service.UserDeleteService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springdoc.core.configuration.SpringDocConfiguration;
@@ -32,6 +33,7 @@ class UserApiDocsTest {
 	@Autowired MockMvc mvc;
 	@Autowired JsonMapper json;
 	@MockitoBean ProfileService profileService;
+	@MockitoBean UserDeleteService userDeleteService;
 
 	@Test
 	@DisplayName("내 프로필 문서는 전화번호·집계 기준과 인증 오류 예시를 제공한다")

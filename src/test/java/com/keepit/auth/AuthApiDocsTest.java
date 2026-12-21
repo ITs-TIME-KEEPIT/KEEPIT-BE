@@ -16,6 +16,7 @@ import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
 import com.keepit.user.controller.UserController;
 import com.keepit.user.service.ProfileService;
+import com.keepit.user.service.UserDeleteService;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +48,7 @@ class AuthApiDocsTest {
 	@MockitoBean KakaoLoginService login;
 	@MockitoBean LoginTokenService loginTokens;
 	@MockitoBean ProfileService profileService;
+	@MockitoBean UserDeleteService userDeleteService;
 
 	@Test
 	void publicOperationsKeepTheirOwnAuthenticationExamples() throws Exception {

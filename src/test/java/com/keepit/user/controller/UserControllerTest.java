@@ -13,6 +13,7 @@ import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.user.entity.User;
 import com.keepit.user.repository.UserRepository;
 import com.keepit.user.service.ProfileService;
+import com.keepit.user.service.UserDeleteService;
 import jakarta.persistence.EntityManager;
 import java.time.format.DateTimeFormatter;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +27,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +48,7 @@ class UserControllerTest {
 	@Autowired private KakaoMemberService members;
 	@Autowired private EntityManager em;
 	@MockitoSpyBean private ProfileService profileService;
+	@MockitoBean private UserDeleteService userDeleteService;
 
 	private Long requesterId;
 	private String authorization;

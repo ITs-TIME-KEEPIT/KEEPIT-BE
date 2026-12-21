@@ -5,31 +5,36 @@ import com.keepit.global.response.SuccessResponse;
 import com.keepit.user.controller.docs.UserApiDocs;
 import com.keepit.user.dto.MyProfileResponse;
 import com.keepit.user.dto.NicknameAvailabilityResponse;
+import com.keepit.user.dto.UserDeleteRequest;
 import com.keepit.user.dto.UserProfileResponse;
 import com.keepit.user.service.ProfileService;
+import com.keepit.user.service.UserDeleteService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.annotation.CurrentSecurityContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 회원 프로필 등록, 본인 프로필 수정, 본인·다른 회원의 프로필 조회를 처리한다. */
+/** 회원 프로필 등록·수정·조회와 본인 탈퇴를 처리한다. */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class UserController implements UserApiDocs {
 
 	private final ProfileService profileService;
+	private final UserDeleteService userDeleteService;
 
 	@GetMapping("/users/nickname/availability")
 	@Override
@@ -69,6 +74,17 @@ public class UserController implements UserApiDocs {
 			@RequestParam(value = "profileImage", required = false) MultipartFile profileImage) {
 		// 보안 필터에서 확인한 회원 ID로 본인의 프로필만 수정한다.
 		return SuccessResponse.ok(profileService.updateMyProfile(userId, nickname, phone, profileImage));
+	}
+
+	@PostMapping("/users/me/delete")
+	public ResponseEntity<SuccessResponse<Void>> deleteUser(@AuthenticationPrincipal Long userId,
+			@CurrentSecurityContext(expression = "authentication.details") Long sessionId,
+			@RequestBody UserDeleteRequest userDeleteRequest) {
+		// 인증 당시의 세션으로만 탈퇴하도록 회원 ID와 세션 ID를 함께 전달한다.
+		userDeleteService.deleteUser(userId, sessionId, userDeleteRequest);
+
+		// 탈퇴가 커밋된 뒤에만 캐시할 수 없는 빈 성공 응답을 보낸다.
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SuccessResponse.ok());
 	}
 
 	@GetMapping("/users/{userId}")
