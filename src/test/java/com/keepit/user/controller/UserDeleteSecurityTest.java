@@ -126,7 +126,7 @@ class UserDeleteSecurityTest {
 	}
 
 	private ResultActions request(String token) throws Exception {
-		var request = post("/api/v1/users/me/delete").contentType(MediaType.APPLICATION_JSON).content("{}");
+		var request = post("/api/v1/auth/delete").contentType(MediaType.APPLICATION_JSON).content("{}");
 		if (token != null) {
 			request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
 		}

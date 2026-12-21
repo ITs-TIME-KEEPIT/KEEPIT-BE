@@ -8,46 +8,37 @@ import static com.keepit.auth.exception.AuthErrorCode.PROFILE_COMPLETED;
 import static com.keepit.auth.exception.AuthErrorCode.PROFILE_REQUIRED;
 import static com.keepit.auth.exception.AuthErrorCode.REQUIRED_AGREEMENT_MISSING;
 import static com.keepit.auth.exception.AuthErrorCode.SUSPENDED;
-import static com.keepit.global.response.code.ErrorResponseCode.INVALID_HTTP_MESSAGE_BODY;
 import static com.keepit.global.response.code.ErrorResponseCode.INVALID_HTTP_MESSAGE_PARAMETER;
 import static com.keepit.global.response.code.ErrorResponseCode.UNAUTHORIZED_REQUEST;
 import static com.keepit.image.exception.ImageErrorCode.IMAGE_FILE_REQUIRED;
 import static com.keepit.image.exception.ImageErrorCode.IMAGE_UPLOAD_FAILED;
 import static com.keepit.image.exception.ImageErrorCode.UNSUPPORTED_IMAGE_FORMAT;
-import static com.keepit.user.exception.UserErrorCode.INVALID_USER_DELETE_INPUT;
-import static com.keepit.user.exception.UserErrorCode.KAKAO_UNLINK_FAILED;
 import static com.keepit.user.exception.UserErrorCode.PROFILE_UPDATE_FIELD_REQUIRED;
-import static com.keepit.user.exception.UserErrorCode.USER_DELETE_BLOCKED_BY_RENTAL;
-import static com.keepit.user.exception.UserErrorCode.USER_DELETE_BLOCKED_BY_REPORT;
 import static com.keepit.user.exception.UserErrorCode.USER_NOT_FOUND;
 import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 
 import com.keepit.auth.dto.LoginResult;
-import com.keepit.global.config.SwaggerConfig;
 import com.keepit.global.response.SuccessResponse;
 import com.keepit.global.swagger.ApiErrorCodes;
 import com.keepit.user.dto.MyProfileResponse;
 import com.keepit.user.dto.NicknameAvailabilityResponse;
-import com.keepit.user.dto.UserDeleteRequest;
 import com.keepit.user.dto.UserProfileResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
-import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 회원 프로필과 탈퇴 API의 문서를 모은다. */
-@Tag(name = "Users", description = "회원 프로필·탈퇴")
+/** 회원 프로필 API의 문서를 모은다. */
+@Tag(name = "Users", description = "회원 프로필")
 public interface UserApiDocs {
 
 	// 공개 조회에는 전역 인증 요구사항을 적용하지 않고 등록 전 확인 절차를 안내한다.
@@ -335,56 +326,6 @@ public interface UserApiDocs {
 			@Parameter(hidden = true) String nickname,
 			@Parameter(hidden = true) String phone,
 			@Parameter(hidden = true) MultipartFile profileImage);
-
-	// 인증된 본인만 탈퇴할 수 있으며 사유를 선택하지 않아도 JSON 본문은 필요하다.
-	@Operation(summary = "회원 탈퇴", security = @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH),
-			description = """
-					KEEPIT 액세스 토큰으로 본인의 탈퇴를 요청한다. 사유는 회원과 연결하지 않고 저장하며, 선택하지 않으면 `{}`를 보낸다.
-
-					서버가 카카오 연결을 끊고 모든 기기의 KEEPIT 세션을 종료한다. 카카오 ID·닉네임·전화번호·프로필 사진 키·가입 동의 시각과 받은 알림은 즉시 삭제한다.
-					거래 기록과 증빙 사진, 신고·손해배상 기록은 보관한다. 같은 카카오 계정으로 재가입해도 새 회원 ID를 발급한다.
-					""", requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
-			content = @Content(mediaType = APPLICATION_JSON_VALUE, schema = @Schema(implementation = UserDeleteRequest.class),
-					examples = {
-							@ExampleObject(name = "ETC", summary = "기타 사유 직접 입력", value = """
-									{"reasonCode": "ETC", "reasonDetail": "거래 과정에서 확인해야 하는 단계가 많았어요."}
-									"""),
-							@ExampleObject(name = "CODE_ONLY", summary = "사유 선택", value = """
-									{"reasonCode": "NO_DESIRED_CLOTHES"}
-									"""),
-							@ExampleObject(name = "NO_REASON", summary = "사유 미선택", value = "{}")
-					})))
-	// 성공한 경우에만 앱에서 토큰을 지우고 로그인 화면으로 이동한다.
-	@ApiResponse(responseCode = "200", description = "탈퇴 성공. 앱은 KEEPIT 토큰 두 개를 삭제하고 로그인 화면으로 이동한다.",
-			useReturnTypeSchema = true,
-			headers = @Header(name = "Cache-Control", description = "no-store", schema = @Schema(type = "string", example = "no-store")),
-			content = @Content(mediaType = APPLICATION_JSON_VALUE,
-					examples = @ExampleObject(name = "SUCCESS_200", summary = "탈퇴 성공", value = """
-							{
-							  "success": true,
-							  "timestamp": "2026-12-20 14:30:00",
-							  "code": "SUCCESS_200",
-							  "httpStatus": 200,
-							  "message": "호출에 성공했습니다.",
-							  "data": null
-							}
-							""")))
-	// 공통 인증 오류 외에 사유 입력, 거래·신고 상태, 카카오 연결 해제 오류를 구분한다.
-	@ApiErrorCodes(user = {INVALID_USER_DELETE_INPUT, USER_DELETE_BLOCKED_BY_RENTAL, USER_DELETE_BLOCKED_BY_REPORT, KAKAO_UNLINK_FAILED},
-			global = INVALID_HTTP_MESSAGE_BODY, details = {
-					@ApiErrorCodes.Detail(code = "USER_400_2", summary = "탈퇴 사유 오류",
-							description = "사유 코드가 잘못됐거나 기타 사유가 500자를 넘었다. 코드와 입력 길이를 확인한 뒤 다시 제출한다."),
-					@ApiErrorCodes.Detail(code = "GLOBAL_400_2", summary = "요청 본문 오류",
-							description = "본문이 없거나 JSON 형식이 잘못됐다. 사유가 없어도 빈 JSON 객체 `{}`를 보낸다."),
-					@ApiErrorCodes.Detail(code = "USER_409_1", summary = "진행 중인 거래",
-							description = "빌리거나 빌려준 거래가 진행 중이다. 로그인 상태를 유지하고 거래가 끝난 뒤 다시 요청한다. 처리 중인 신고도 있으면 이 오류가 먼저 반환된다."),
-					@ApiErrorCodes.Detail(code = "USER_409_2", summary = "처리 중인 신고",
-							description = "참여한 거래에 접수 또는 검토 중인 신고가 있다. 로그인 상태를 유지하고 신고 처리가 끝난 뒤 다시 요청한다."),
-					@ApiErrorCodes.Detail(code = "USER_502_1", summary = "카카오 연결 끊기 실패",
-							description = "탈퇴 처리가 취소됐다. 로그인 상태를 유지하고 잠시 후 같은 KEEPIT 액세스 토큰으로 다시 요청한다.")
-			})
-	ResponseEntity<SuccessResponse<Void>> deleteUser(@Parameter(hidden = true) Long userId,
-			@Parameter(hidden = true) Long sessionId, UserDeleteRequest userDeleteRequest);
 
 	// 본인의 ID로 조회해도 같은 공개 프로필과 활동 요약을 반환한다.
 	@Operation(summary = "회원 프로필 조회", description = """

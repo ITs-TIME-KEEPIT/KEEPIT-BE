@@ -65,7 +65,7 @@ Authorization: Bearer <KEEPIT accessToken>
 탈퇴할 회원의 KEEPIT 액세스 토큰을 보낸다. 서버가 토큰에서 회원과 세션을 확인하므로 본문에 회원 ID나 동의 여부를 넣지 않는다.
 
 ```http
-POST /api/v1/users/me/delete
+POST /api/v1/auth/delete
 Authorization: Bearer <KEEPIT accessToken>
 Content-Type: application/json
 

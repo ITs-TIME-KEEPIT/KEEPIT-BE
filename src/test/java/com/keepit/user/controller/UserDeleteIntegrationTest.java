@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 import com.keepit.TestcontainersConfiguration;
+import com.keepit.auth.controller.UserDeleteController;
 import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.clothing.repository.ClothingRepository;
 import com.keepit.global.exception.GlobalExceptionHandler;
@@ -93,7 +94,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ExtendWith(OutputCaptureExtension.class)
 class UserDeleteIntegrationTest {
 
-	private static final String PATH = "/api/v1/users/me/delete";
+	private static final String PATH = "/api/v1/auth/delete";
 	private static final long KAKAO_ID = 83060201L;
 	private static final String NICKNAME = "탈퇴통합회원";
 	private static final String PHONE = "01083602011";
@@ -102,7 +103,7 @@ class UserDeleteIntegrationTest {
 	private static final Path FILES = Path.of("build", "local-images");
 
 	@Autowired private MockMvc mvc;
-	@Autowired private UserController userController;
+	@Autowired private UserDeleteController userDeleteController;
 	@Autowired private GlobalExceptionHandler exceptionHandler;
 	@Autowired private JwtTokenProvider jwt;
 	@Autowired private UserRepository users;
@@ -419,7 +420,7 @@ class UserDeleteIntegrationTest {
 		var before = snapshot();
 
 		// 이전 요청은 이미 인증을 마쳤으므로 필터를 다시 거치지 않고 컨트롤러부터 실행한다.
-		var delayed = standaloneSetup(userController).setControllerAdvice(exceptionHandler)
+		var delayed = standaloneSetup(userDeleteController).setControllerAdvice(exceptionHandler)
 				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver(), new CurrentSecurityContextArgumentResolver())
 				.build();
 		var authentication = UsernamePasswordAuthenticationToken.authenticated(userId, null,

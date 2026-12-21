@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.keepit.TestcontainersConfiguration;
 import com.keepit.auth.controller.LogoutController;
+import com.keepit.auth.controller.UserDeleteController;
 import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingCategory;
@@ -40,7 +41,6 @@ import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.Rental;
 import com.keepit.rental.entity.RentalPeriod;
 import com.keepit.rental.entity.TradeMethod;
-import com.keepit.user.controller.UserController;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
 import com.keepit.user.repository.RefreshTokenRepository;
@@ -101,7 +101,7 @@ class KakaoFlowIntegrationTest {
 	@Autowired Clock clock;
 	@Autowired KakaoMemberService members;
 	@Autowired LogoutController logoutController;
-	@Autowired UserController userController;
+	@Autowired UserDeleteController userDeleteController;
 	@Autowired GlobalExceptionHandler exceptionHandler;
 	@MockitoBean KakaoOAuthClient kakao;
 	@Autowired JsonMapper json;
@@ -109,7 +109,7 @@ class KakaoFlowIntegrationTest {
 
 	private static final String REFRESH = "/api/v1/auth/kakao/refresh";
 	private static final String LOGOUT = "/api/v1/auth/logout";
-	private static final String DELETE_USER = "/api/v1/users/me/delete";
+	private static final String DELETE_USER = "/api/v1/auth/delete";
 
 	private ResultActions login(long kakaoId) throws Exception {
 		String token = "sdk-token-" + kakaoId;
@@ -350,7 +350,7 @@ class KakaoFlowIntegrationTest {
 		var before = jdbc.queryForMap("SELECT * FROM users WHERE id = ?", user.getId());
 
 		// 필터를 다시 통과시키지 않고 인증 시점의 principal과 세션 ID를 컨트롤러에 전달한다.
-		var delayed = standaloneSetup(userController).setControllerAdvice(exceptionHandler)
+		var delayed = standaloneSetup(userDeleteController).setControllerAdvice(exceptionHandler)
 				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver(), new CurrentSecurityContextArgumentResolver())
 				.build();
 		var authentication = UsernamePasswordAuthenticationToken.authenticated(user.getId(), null,

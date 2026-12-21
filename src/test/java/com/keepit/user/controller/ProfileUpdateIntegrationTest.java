@@ -178,7 +178,7 @@ class ProfileUpdateIntegrationTest {
 		// 원래 소유자의 실제 탈퇴가 커밋된 직후 다른 회원이 같은 닉네임을 사용한다.
 		Long ownerId = saveMember("83080001", "Reserved", null);
 		when(kakao.unlink(83080001L)).thenReturn(KakaoUnlinkResult.UNLINKED);
-		mvc.perform(post(PATH + "/delete").header(HttpHeaders.AUTHORIZATION, authorizationFor("83080001"))
+		mvc.perform(post("/api/v1/auth/delete").header(HttpHeaders.AUTHORIZATION, authorizationFor("83080001"))
 						.contentType(MediaType.APPLICATION_JSON).content("{}"))
 				.andExpect(status().isOk());
 		verify(kakao).unlink(83080001L);
