@@ -125,6 +125,19 @@ class RentalApiDocsTest {
 	}
 
 	@Test
+	void 연휴_안내_스키마는_이름이_겹치지_않고_마감일이_빌_수_있다고_적혀_있다() throws Exception {
+		// 연휴 안내는 비용 확인 응답에만 붙는다. 다른 스키마 이름과 겹치면 문서가 섞인다
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.components.schemas.RentalQuoteResponse.properties.holidayDeliveryNotice")
+						.exists())
+				.andExpect(jsonPath("$.components.schemas.HolidayDeliveryNotice.properties.deliveryCutoffDate.description")
+						.value(Matchers.containsString("공지가 나오기 전이면 null")))
+				.andExpect(jsonPath("$.components.schemas.HolidayDeliveryNotice.properties.expectedArrivalDate")
+						.exists());
+	}
+
+	@Test
 	void 사진_등록_단계에는_RETURN_WASHED가_보이지_않는다() throws Exception {
 		mvc.perform(get("/v3/api-docs"))
 				.andExpect(status().isOk())

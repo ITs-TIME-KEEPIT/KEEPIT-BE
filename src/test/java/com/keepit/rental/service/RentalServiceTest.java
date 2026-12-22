@@ -17,6 +17,8 @@ import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.global.config.ClockConfig;
+import com.keepit.holiday.entity.Holiday;
+import com.keepit.holiday.repository.HolidayRepository;
 import com.keepit.image.service.ImageFileStorage;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
@@ -118,10 +120,14 @@ class RentalServiceTest {
 				.thenReturn(List.of(PhotoPart.FRONT, PhotoPart.BACK, PhotoPart.LABEL));
 	}
 
+	@Mock
+	private HolidayRepository holidayRepository;
+
 	private RentalService newRentalService(Clock clock) {
 		// 조회 시각을 바꿔도 같은 저장소 픽스처를 사용한다.
 		return new RentalService(rentalRepository, statusLogRepository, supportRepository,
-				rentalPhotoRepository, new RentalSchedulePolicy(), clock, imageFileStorage);
+				rentalPhotoRepository, new RentalSchedulePolicy(),
+				new HolidayDeliveryNoticePolicy(holidayRepository), clock, imageFileStorage);
 	}
 
 	private static User user(Long id) {
@@ -258,6 +264,32 @@ class RentalServiceTest {
 			assertThat(quote.deliveryFee()).isNull();
 			assertThat(quote.totalFee()).isEqualTo(15000);
 			assertThat(quote.returnDeliveryPaidByBorrower()).isFalse();
+		}
+
+		@Test
+		void 택배가_연휴에_걸리면_안내가_함께_담긴다() {
+			// 어떤 날짜가 연휴에 걸리는지는 HolidayDeliveryNoticePolicyTest가 본다.
+			// 여기서는 비용 확인 응답에 안내가 실려 오는지만 본다
+			when(holidayRepository.findByStartDateLessThanEqualAndEndDateGreaterThanEqualOrderByStartDate(any(), any()))
+					.thenReturn(List.of(Holiday.builder()
+							.name("연휴")
+							.startDate(LocalDate.of(2026, 11, 20))
+							.endDate(LocalDate.of(2026, 11, 22))
+							.build()));
+
+			RentalQuoteResponse quote = rentalService.quote(2L, CLOTHING_ID, period(20, 22), TradeMethod.DELIVERY);
+
+			assertThat(quote.holidayDeliveryNotice()).isNotNull();
+			assertThat(quote.holidayDeliveryNotice().name()).isEqualTo("연휴");
+			// 비용은 안내와 상관없이 그대로다
+			assertThat(quote.totalFee()).isEqualTo(18500);
+		}
+
+		@Test
+		void 직거래에는_연휴_안내가_담기지_않는다() {
+			RentalQuoteResponse quote = rentalService.quote(2L, CLOTHING_ID, period(20, 22), TradeMethod.DIRECT);
+
+			assertThat(quote.holidayDeliveryNotice()).isNull();
 		}
 
 		@Test

@@ -36,6 +36,7 @@ import com.keepit.rental.entity.TradeMethod;
 import com.keepit.rental.exception.RentalErrorCode;
 import com.keepit.rental.exception.RentalException;
 import com.keepit.rental.repository.RentalSupportRepository;
+import com.keepit.rental.service.HolidayDeliveryNoticePolicy;
 import com.keepit.rental.service.RentalSchedulePolicy;
 import com.keepit.rental.service.RentalService;
 import com.keepit.report.entity.DamageClaim;
@@ -68,7 +69,7 @@ import org.springframework.test.context.ActiveProfiles;
 @Import({TestcontainersConfiguration.class, JpaConfig.class, ClockConfig.class, LocalFileUploader.class,
 		ImageFileStorage.class, UserClothingCleanupService.class, ClothingQueryService.class, ClothingListSupport.class,
 		UserClothingQueryService.class, MyClothingQueryService.class, RentalService.class, RentalSupportRepository.class,
-		RentalSchedulePolicy.class})
+		RentalSchedulePolicy.class, HolidayDeliveryNoticePolicy.class})
 @ActiveProfiles("test")
 class UserClothingCleanupServiceTest {
 
