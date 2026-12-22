@@ -38,7 +38,7 @@ public final class AuthApiDocs {
 	@Tag(name = "Auth", description = "카카오 모바일 로그인")
 	public interface KakaoLogin {
 
-		@Operation(summary = "카카오 모바일 로그인",
+		@Operation(summary = "카카오 모바일 로그인 (AUTH-100)",
 				security = @SecurityRequirement(name = SwaggerConfig.KAKAO_BEARER_AUTH), description = """
 				앱은 카카오 SDK에서 받은 **카카오 액세스 토큰**을 `Authorization` 요청 헤더에 넣어 로그인한다. `Authorization: Bearer <token>`과 `Authorization: <token>`을 모두 지원한다. 로그인 결과는 프로필 등록 여부에 따라 나뉜다.
 
@@ -141,7 +141,7 @@ public final class AuthApiDocs {
 	@Tag(name = "Auth")
 	public interface Logout {
 
-		@Operation(summary = "KEEPIT 로그아웃",
+		@Operation(summary = "KEEPIT 로그아웃 (AUTH-160)",
 				security = @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH), description = """
 				KEEPIT `accessToken`을 `Authorization: Bearer <accessToken>` 헤더에 넣어 요청한다. 요청 본문은 비워 둔다.
 				서버가 요청 토큰의 세션을 삭제하면 같은 세션을 공유하는 모든 기기에서 로그아웃된다.
@@ -180,7 +180,7 @@ public final class AuthApiDocs {
 	public interface UserDelete {
 
 		// 인증된 본인만 탈퇴할 수 있으며 사유를 선택하지 않아도 JSON 본문은 필요하다.
-		@Operation(summary = "회원 탈퇴", security = @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH),
+		@Operation(summary = "회원 탈퇴 (AUTH-170)", security = @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH),
 				description = """
 						KEEPIT 액세스 토큰으로 본인의 탈퇴를 요청한다. 사유는 회원과 연결하지 않고 저장하며, 선택하지 않으면 `{}`를 보낸다.
 

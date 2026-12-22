@@ -87,7 +87,7 @@ class AuthApiDocsTest {
 		String successExample = logoutPost + ".responses['200'].content['application/json'].examples.SUCCESS_200.value";
 		var response = mvc.perform(get("/v3/api-docs"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath(logoutPost + ".summary").value("KEEPIT 로그아웃"))
+				.andExpect(jsonPath(logoutPost + ".summary").value("KEEPIT 로그아웃 (AUTH-160)"))
 				.andExpect(jsonPath("$.security[0].bearerAuth").isArray())
 				.andExpect(jsonPath(logoutPost + ".security.length()").value(1))
 				.andExpect(jsonPath(logoutPost + ".security[0].bearerAuth").isArray())
@@ -116,7 +116,7 @@ class AuthApiDocsTest {
 		// 토큰에서 꺼내는 회원 ID와 세션 ID는 클라이언트 입력으로 노출하지 않는다.
 		JsonNode document = readApiDocs();
 		JsonNode operation = document.path("paths").path(DELETE_PATH).path("post");
-		assertThat(operation.path("summary").asString()).isEqualTo("회원 탈퇴");
+		assertThat(operation.path("summary").asString()).isEqualTo("회원 탈퇴 (AUTH-170)");
 		assertThat(operation.path("tags")).extracting(node -> node.asString()).containsExactly("Auth");
 		assertThat(operation.path("security").size()).isOne();
 		assertThat(operation.at("/security/0").propertyNames()).containsExactly("bearerAuth");
@@ -197,7 +197,7 @@ class AuthApiDocsTest {
 	void swaggerSeparatesKakaoLoginFromUserProfileRegistration() throws Exception {
 		mvc.perform(get("/v3/api-docs"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/login'].post.summary").value("카카오 모바일 로그인"))
+				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/login'].post.summary").value("카카오 모바일 로그인 (AUTH-100)"))
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/login'].post.requestBody").doesNotExist())
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/login'].post.parameters").doesNotExist())
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/login'].post.security.length()").value(1))
@@ -238,7 +238,7 @@ class AuthApiDocsTest {
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/login'].get").doesNotExist())
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/callback']").doesNotExist())
 				.andExpect(jsonPath("$.paths['/api/v1/auth/kakao/profile']").doesNotExist())
-				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.summary").value("회원 프로필 등록"))
+				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.summary").value("회원 프로필 등록 (AUTH-110)"))
 				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.tags[0]").value("Users"))
 				.andExpect(jsonPath("$.paths['/api/v1/users/profile'].post.requestBody.content['multipart/form-data']").exists());
 	}
@@ -260,11 +260,12 @@ class AuthApiDocsTest {
 
 	@Test
 	void nicknameAvailabilityDocumentsPublicQueryAndErrors() throws Exception {
-		// 생성된 OpenAPI에서 닉네임 확인이 전역 인증 요구사항을 상속하지 않는지 확인한다.
+		// 닉네임 확인의 화면 번호와 공개 API의 인증 설정을 확인한다.
 		var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
 				.andReturn().getResponse().getContentAsByteArray();
 		var document = json.readTree(response);
 		var operation = document.path("paths").path("/api/v1/users/nickname/availability").path("get");
+		assertThat(operation.path("summary").asString()).isEqualTo("닉네임 중복 확인 (AUTH-110)");
 		var security = operation.path("security");
 		assertThat(security.isArray()).as("공개 API의 security 배열").isTrue();
 		assertThat(security).isEmpty();
