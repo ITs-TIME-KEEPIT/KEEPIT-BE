@@ -54,13 +54,19 @@ public class ReportService {
 	 * 문제 신고를 접수한다. 거래 당사자(옷 주인·대여자)만 할 수 있고, 같은 거래에 여러 번 넣을 수 있다.
 	 * 운영자가 모아서 판단하므로 접수 자체는 막지 않는다.
 	 *
-	 * <p>처리 중인 신고가 있으면 양쪽 회원 모두 탈퇴할 수 없으므로(UserRentalCleanupService),
-	 * 신청·수락과 같은 방식으로 두 참여자 행을 잠근 뒤에 저장한다. 잠그지 않으면 탈퇴가
-	 * "열린 신고 없음"으로 판정한 직후 이 신고가 커밋되어 탈퇴 차단이 그냥 지나칠 수 있다.
+	 * <p>잠금은 거래를 바꾸는 다른 API와 같은 순서(옷 → 회원)로 건다. 옷 행은 거래 상태가
+	 * 검사 뒤에 바뀌지 않게 하고, 참여자 행은 탈퇴와 순서를 맞춘다. 처리 중인 신고가 있으면
+	 * 양쪽 회원 모두 탈퇴할 수 없으므로(UserRentalCleanupService), 참여자 행을 잠그지 않으면
+	 * 탈퇴가 "열린 신고 없음"으로 판정한 직후 이 신고가 커밋되어 탈퇴 차단이 그냥 지나칠 수 있다.
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public ReportIdResponse report(Long userId, Long rentalId, ReportType type, String content) {
-		// 신고 대상 거래를 찾는다.
+		// 취소·전달과 같은 순서로 옷 행을 먼저 잠그고 거래를 읽는다. 잠그지 않으면 상태를 확인한 뒤
+		// 저장하기 전에 취소가 끼어들어 이미 취소된 거래에 신고가 쌓일 수 있다.
+		Long clothingId = rentalRepository.findClothingIdById(rentalId)
+				.orElseThrow(() -> new RentalException(RentalErrorCode.RENTAL_NOT_FOUND));
+		supportRepository.findClothingForUpdate(clothingId)
+				.orElseThrow(() -> new RentalException(RentalErrorCode.CLOTHING_NOT_FOUND));
 		Rental rental = rentalRepository.findById(rentalId)
 				.orElseThrow(() -> new RentalException(RentalErrorCode.RENTAL_NOT_FOUND));
 
