@@ -121,7 +121,10 @@ class RentalApiDocsTest {
 				// 체크포인트 등록·비교는 각자 이름
 				.andExpect(jsonPath("$.components.schemas.CheckpointPhotoUploadItem.properties.imageId").exists())
 				.andExpect(jsonPath("$.components.schemas.CheckpointPhoto.properties.imageUrl").exists())
-				.andExpect(jsonPath("$.components.schemas.CheckpointStage.properties.step").exists());
+				.andExpect(jsonPath("$.components.schemas.CheckpointStage.properties.step").exists())
+				// 화면이 단계 간 경과 시간을 보여주므로 스키마에 드러나 있어야 한다
+				.andExpect(jsonPath("$.components.schemas.CheckpointStage.properties.elapsedMinutesFromPrevious.type")
+						.value("integer"));
 	}
 
 	@Test

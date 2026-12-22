@@ -393,10 +393,10 @@ class RentalControllerTest {
 	void 사진_비교는_로그인한_사용자로_4단계를_돌려준다() throws Exception {
 		when(checkpointService.getCheckpoints(BORROWER_ID, 1L)).thenReturn(new RentalCheckpointResponse(1L, List.of(
 				new RentalCheckpointResponse.Stage(RentalCheckpointResponse.Step.REGISTER, ActorType.OWNER,
-						LocalDateTime.of(2026, 11, 1, 10, 12), List.of(new RentalCheckpointResponse.Photo(
+						LocalDateTime.of(2026, 11, 1, 10, 12), null, List.of(new RentalCheckpointResponse.Photo(
 								PhotoPart.FRONT, "https://img/front.jpg", LocalDateTime.of(2026, 11, 1, 10, 12)))),
 				new RentalCheckpointResponse.Stage(RentalCheckpointResponse.Step.HANDOVER, ActorType.OWNER, null,
-						List.of()))));
+						null, List.of()))));
 
 		mockMvc.perform(get("/api/v1/rentals/1/checkpoints"))
 				.andExpect(status().isOk())
