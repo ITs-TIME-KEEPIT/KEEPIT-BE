@@ -3,6 +3,7 @@ package com.keepit.report.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,6 +18,7 @@ import com.keepit.rental.entity.RentalStatus;
 import com.keepit.rental.entity.TradeMethod;
 import com.keepit.rental.exception.RentalErrorCode;
 import com.keepit.rental.repository.RentalRepository;
+import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.report.dto.ReportIdResponse;
 import com.keepit.report.entity.Report;
 import com.keepit.report.entity.ReportStatus;
@@ -24,8 +26,12 @@ import com.keepit.report.entity.ReportType;
 import com.keepit.report.exception.ReportErrorCode;
 import com.keepit.report.repository.ReportRepository;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +40,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -56,6 +63,8 @@ class ReportServiceTest {
 	private ReportRepository reportRepository;
 	@Mock
 	private RentalRepository rentalRepository;
+	@Mock
+	private RentalSupportRepository supportRepository;
 
 	private ReportService reportService;
 	private User owner;
@@ -64,12 +73,14 @@ class ReportServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		reportService = new ReportService(reportRepository, rentalRepository);
+		reportService = new ReportService(reportRepository, rentalRepository, supportRepository);
 		owner = user(OWNER_ID);
 		borrower = user(BORROWER_ID);
 		rental = rental(RentalStatus.RECEIVED);
 
 		when(rentalRepository.findById(RENTAL_ID)).thenReturn(Optional.of(rental));
+		// 두 참여자 모두 탈퇴하지 않은 평소 상황을 기본값으로 둔다.
+		givenParticipantStatuses(UserStatus.ACTIVE, UserStatus.ACTIVE);
 		// 저장된 신고에 id가 붙어 돌아오는 상황을 흉내 낸다.
 		when(reportRepository.save(any(Report.class))).thenAnswer(invocation -> {
 			Report saved = invocation.getArgument(0);
@@ -185,6 +196,51 @@ class ReportServiceTest {
 		reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null);
 
 		verify(reportRepository, org.mockito.Mockito.times(2)).save(any(Report.class));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = UserStatus.class, names = {"ACTIVE", "SUSPENDED"})
+	void 탈퇴하지_않은_참여자끼리는_접수된다(UserStatus counterpartStatus) {
+		givenParticipantStatuses(UserStatus.ACTIVE, counterpartStatus);
+
+		reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null);
+
+		assertThat(captureSaved().getRental()).isSameAs(rental);
+	}
+
+	@Test
+	void 상대가_먼저_탈퇴했으면_접수하지_않는다() {
+		givenParticipantStatuses(UserStatus.ACTIVE, UserStatus.DELETED);
+
+		assertError(() -> reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null),
+				RentalErrorCode.RENTAL_PARTICIPANT_DELETED);
+		verify(reportRepository, never()).save(any());
+	}
+
+	@Test
+	void 참여자_행이_없으면_접수하지_않는다() {
+		when(supportRepository.lockUserStatuses(any())).thenReturn(new LinkedHashMap<>());
+
+		assertError(() -> reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null),
+				RentalErrorCode.USER_NOT_FOUND);
+		verify(reportRepository, never()).save(any());
+	}
+
+	@Test
+	void 참여자_잠금은_신고를_저장하기_전에_건다() {
+		reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null);
+
+		// 잠그기 전에 저장하면 탈퇴 검사와 신고 저장이 엇갈린다.
+		InOrder order = inOrder(supportRepository, reportRepository);
+		order.verify(supportRepository).lockUserStatuses(List.of(OWNER_ID, BORROWER_ID));
+		order.verify(reportRepository).save(any(Report.class));
+	}
+
+	private void givenParticipantStatuses(UserStatus ownerStatus, UserStatus borrowerStatus) {
+		Map<Long, UserStatus> statuses = new LinkedHashMap<>();
+		statuses.put(OWNER_ID, ownerStatus);
+		statuses.put(BORROWER_ID, borrowerStatus);
+		when(supportRepository.lockUserStatuses(any())).thenReturn(statuses);
 	}
 
 	private Report captureSaved() {
