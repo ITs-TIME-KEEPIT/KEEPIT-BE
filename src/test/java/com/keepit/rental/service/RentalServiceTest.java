@@ -17,6 +17,7 @@ import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.global.config.ClockConfig;
+import com.keepit.holiday.PublicHolidayCalendar;
 import com.keepit.image.service.ImageFileStorage;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
@@ -121,7 +122,8 @@ class RentalServiceTest {
 	private RentalService newRentalService(Clock clock) {
 		// 조회 시각을 바꿔도 같은 저장소 픽스처를 사용한다.
 		return new RentalService(rentalRepository, statusLogRepository, supportRepository,
-				rentalPhotoRepository, new RentalSchedulePolicy(), clock, imageFileStorage);
+				rentalPhotoRepository, new RentalSchedulePolicy(), clock, imageFileStorage,
+				new PublicHolidayCalendar());
 	}
 
 	private static User user(Long id) {
@@ -495,6 +497,19 @@ class RentalServiceTest {
 
 	@Nested
 	class 대여_가능_일정 {
+
+		@Test
+		void 조회_구간의_공휴일을_함께_준다() {
+			RentalAvailabilityResponse response = rentalService.getAvailability(CLOTHING_ID,
+					LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 26));
+
+			// 공휴일은 달력 표시용이라 막힌 날짜 목록과 따로 간다
+			assertThat(response.holidays())
+					.extracting(RentalAvailabilityResponse.PublicHolidayDate::date,
+							RentalAvailabilityResponse.PublicHolidayDate::name)
+					.containsExactly(org.assertj.core.api.Assertions.tuple(LocalDate.of(2026, 12, 25), "성탄절"));
+			assertThat(response.directUnavailableDates()).isEmpty();
+		}
 
 		@Test
 		void 거래_방식별로_막힌_날짜와_사유를_준다() {
