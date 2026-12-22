@@ -23,7 +23,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
 			""", nativeQuery = true)
 	void ensureUserAndLock(@Param("kakaoId") String kakaoId);
 
-	// 프로필 변경과 탈퇴가 같은 회원의 상태를 잠금 안에서 확인하도록 직렬화한다.
+	// 회원 행에 쓰기 잠금을 걸어 프로필 변경과 탈퇴가 같은 회원의 상태를 순차적으로 확인하도록 한다.
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select u from User u where u.id = :id")
 	Optional<User> lockById(@Param("id") Long id);

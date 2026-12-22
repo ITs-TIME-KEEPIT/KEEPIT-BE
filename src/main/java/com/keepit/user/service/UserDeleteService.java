@@ -48,23 +48,32 @@ public class UserDeleteService {
 	private final Clock clock;
 
 	public void deleteUser(Long userId, Long sessionId, UserDeleteRequest userDeleteRequest) {
-		// 입력 오류는 옷과 회원을 잠그기 전에 거절한다.
+		// 탈퇴 사유와 기타 의견의 입력 오류는 옷과 회원을 잠그기 전에 거절한다.
 		UserDeleteReason reason = UserDeleteReason.fromCode(userDeleteRequest.reasonCode());
-		String detail = reason == null ? null : reason.normalizeDetail(userDeleteRequest.reasonDetail());
+
+		String detail;
+		if (reason == UserDeleteReason.ETC) {
+			detail = reason.normalizeDetail(userDeleteRequest.reasonDetail());
+		} else {
+			detail = null;
+		}
 
 		// 잠금을 기다리는 동안 커밋된 옷 등록과 대여 신청을 두 번째 조회에서 볼 수 있어야 한다.
 		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
 		transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
 
-		// 대상 목록이 바뀐 경우에만 잠금을 모두 풀고 처음부터 한 번 더 시도한다.
+		// 잠글 옷 목록이 바뀌면 잠금을 모두 풀고 처음부터 한 번 더 시도한다.
 		for (int attempt = 0; attempt < 2; attempt++) {
 			Boolean deleted = transaction.execute(status -> {
-				// 대여 신청·수락과 같은 순서로 옷을 먼저 잠그고 회원을 잠근다.
+				// 본인이 등록한 옷과 대여 신청한 옷을 ID 순으로 잠근다.
 				List<Long> ids = clothingIdsToLock(userId);
 				List<Long> locked = ids.isEmpty() ? List.of() : clothingRepository.lockIdsInOrder(ids);
+
+				// 회원 행을 잠근 상태에서 요청을 인증한 세션을 종료한다.
 				User user = lockMemberAndEndSession(userId, sessionId);
 
-				// 회원 잠금을 쥔 채 새 옷을 추가로 잠그면 교착될 수 있어 이 시도를 롤백한다.
+				// 옷 잠금 대기 중 새 옷이나 대여 신청이 커밋될 수 있으므로 잠금 대상이 바뀌면
+				// 회원 잠금을 유지한 채 새 옷을 추가로 잠그지 않고 이 시도를 롤백한 뒤 처음부터 재시도한다.
 				if (!ids.equals(clothingIdsToLock(userId)) || !ids.equals(locked)) {
 					status.setRollbackOnly();
 					return false;
