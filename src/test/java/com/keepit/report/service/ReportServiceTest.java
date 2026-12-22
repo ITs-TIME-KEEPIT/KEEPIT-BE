@@ -203,9 +203,10 @@ class ReportServiceTest {
 		verify(reportRepository, org.mockito.Mockito.times(2)).save(any(Report.class));
 	}
 
+	// 신고자 본인이 정지면 JwtAuthenticationFilter에서 막혀 서비스까지 오지 않는다. 여기서 바꾸는 건 상대 상태다.
 	@ParameterizedTest
 	@EnumSource(value = UserStatus.class, names = {"ACTIVE", "SUSPENDED"})
-	void 탈퇴하지_않은_참여자끼리는_접수된다(UserStatus counterpartStatus) {
+	void 상대가_정지_상태여도_접수된다(UserStatus counterpartStatus) {
 		givenParticipantStatuses(UserStatus.ACTIVE, counterpartStatus);
 
 		reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null);
