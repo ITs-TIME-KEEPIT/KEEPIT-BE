@@ -48,7 +48,8 @@ public class Report extends BaseTimeEntity {
 	@Column(nullable = false, length = 30)
 	private ReportType type;
 
-	@Column(nullable = false, columnDefinition = "TEXT")
+	/** 어디에 어떤 문제가 있는지 적은 상세 내용. 화면에서 선택 항목이라 비어 있을 수 있다(V10). */
+	@Column(columnDefinition = "TEXT")
 	private String content;
 
 	@Enumerated(EnumType.STRING)
@@ -62,6 +63,7 @@ public class Report extends BaseTimeEntity {
 	@Column(name = "resolved_at")
 	private LocalDateTime resolvedAt;
 
+	/** 접수된 신고는 운영자가 보기 전이므로 처리 상태를 접수(RECEIVED)로 시작한다. */
 	@Builder
 	private Report(Rental rental, User reporter, ReportType type, String content) {
 		this.rental = rental;
