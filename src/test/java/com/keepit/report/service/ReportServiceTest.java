@@ -54,6 +54,7 @@ class ReportServiceTest {
 
 	private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 20, 10, 0);
 	private static final Long RENTAL_ID = 55L;
+	private static final Long CLOTHING_ID = 10L;
 	private static final Long REPORT_ID = 7L;
 	private static final Long OWNER_ID = 1L;
 	private static final Long BORROWER_ID = 2L;
@@ -69,6 +70,7 @@ class ReportServiceTest {
 	private ReportService reportService;
 	private User owner;
 	private User borrower;
+	private Clothing clothing;
 	private Rental rental;
 
 	@BeforeEach
@@ -79,6 +81,9 @@ class ReportServiceTest {
 		rental = rental(RentalStatus.RECEIVED);
 
 		when(rentalRepository.findById(RENTAL_ID)).thenReturn(Optional.of(rental));
+		// 거래를 읽기 전에 옷 행을 잠그는 평소 경로를 흉내 낸다.
+		when(rentalRepository.findClothingIdById(RENTAL_ID)).thenReturn(Optional.of(CLOTHING_ID));
+		when(supportRepository.findClothingForUpdate(CLOTHING_ID)).thenReturn(Optional.of(clothing));
 		// 두 참여자 모두 탈퇴하지 않은 평소 상황을 기본값으로 둔다.
 		givenParticipantStatuses(UserStatus.ACTIVE, UserStatus.ACTIVE);
 		// 저장된 신고에 id가 붙어 돌아오는 상황을 흉내 낸다.
@@ -152,7 +157,7 @@ class ReportServiceTest {
 
 	@Test
 	void 없는_거래는_신고할_수_없다() {
-		when(rentalRepository.findById(999L)).thenReturn(Optional.empty());
+		when(rentalRepository.findClothingIdById(999L)).thenReturn(Optional.empty());
 
 		assertError(() -> reportService.report(OWNER_ID, 999L, ReportType.DELAY, null),
 				RentalErrorCode.RENTAL_NOT_FOUND);
@@ -227,13 +232,36 @@ class ReportServiceTest {
 	}
 
 	@Test
-	void 참여자_잠금은_신고를_저장하기_전에_건다() {
+	void 잠금은_옷_거래_읽기_회원_저장_순서로_건다() {
 		reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null);
 
-		// 잠그기 전에 저장하면 탈퇴 검사와 신고 저장이 엇갈린다.
-		InOrder order = inOrder(supportRepository, reportRepository);
+		// 옷을 먼저 잠가야 상태를 확인한 뒤 취소가 끼어들지 못하고, 회원을 잠가야 탈퇴와 엇갈리지 않는다.
+		// 거래를 바꾸는 다른 API와 잠금 순서(옷 → 회원)가 같아야 교착도 생기지 않는다.
+		InOrder order = inOrder(supportRepository, rentalRepository, reportRepository);
+		order.verify(supportRepository).findClothingForUpdate(CLOTHING_ID);
+		order.verify(rentalRepository).findById(RENTAL_ID);
 		order.verify(supportRepository).lockUserStatuses(List.of(OWNER_ID, BORROWER_ID));
 		order.verify(reportRepository).save(any(Report.class));
+	}
+
+	@Test
+	void 옷을_찾지_못하면_신고할_수_없다() {
+		when(supportRepository.findClothingForUpdate(CLOTHING_ID)).thenReturn(Optional.empty());
+
+		assertError(() -> reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null),
+				RentalErrorCode.CLOTHING_NOT_FOUND);
+		verify(reportRepository, never()).save(any());
+	}
+
+	@Test
+	void 옷을_잠근_뒤_취소된_거래가_보이면_접수하지_않는다() {
+		// 옷 잠금을 기다리는 사이 취소가 커밋되면, 잠금 뒤 다시 읽은 거래는 CANCELED다.
+		Rental canceled = rental(RentalStatus.CANCELED);
+		when(rentalRepository.findById(RENTAL_ID)).thenReturn(Optional.of(canceled));
+
+		assertError(() -> reportService.report(OWNER_ID, RENTAL_ID, ReportType.DELAY, null),
+				ReportErrorCode.REPORT_STATUS_NOT_REPORTABLE);
+		verify(reportRepository, never()).save(any());
 	}
 
 	private void givenParticipantStatuses(UserStatus ownerStatus, UserStatus borrowerStatus) {
@@ -254,12 +282,12 @@ class ReportServiceTest {
 	}
 
 	private Rental rental(RentalStatus status) {
-		Clothing clothing = Clothing.builder()
+		clothing = Clothing.builder()
 				.owner(owner).title("하객룩 원피스").rentalFee(15000)
 				.deliveryAvailable(true).deliveryFee(3500)
 				.laundryBy(LaundryBy.BORROWER).laundryMethod(LaundryMethod.DRY_CLEAN)
 				.build();
-		ReflectionTestUtils.setField(clothing, "id", 10L);
+		ReflectionTestUtils.setField(clothing, "id", CLOTHING_ID);
 		RentalPeriod period = new RentalPeriod(LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 23));
 		Rental created = Rental.request(clothing, borrower, period, TradeMethod.DIRECT, NOW);
 		ReflectionTestUtils.setField(created, "id", RENTAL_ID);
