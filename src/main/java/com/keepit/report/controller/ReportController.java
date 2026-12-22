@@ -39,7 +39,8 @@ public class ReportController {
 			description = "거래 당사자(옷 주인·대여자)가 거래 중 생긴 문제를 운영자에게 알린다. "
 					+ "유형은 하나만 고르고 상세 내용은 선택이지만, 기타(ETC)를 고르면 상세 내용이 필요하다. "
 					+ "수락(ACCEPTED)부터 완료(COMPLETED)까지 신고할 수 있고, 같은 거래에 여러 번 넣을 수 있다. "
-					+ "신고해도 거래 상태는 바뀌지 않는다. 운영자가 체크포인트 사진을 보고 판단해 양쪽에 알려준다.",
+					+ "신고해도 거래 상태는 바뀌지 않는다. 운영자가 체크포인트 사진을 보고 판단해 양쪽에 알려준다. "
+					+ "거래 참여자 중 탈퇴한 회원이 있으면 409를 준다.",
 			requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
 					content = @Content(mediaType = APPLICATION_JSON_VALUE,
 							schema = @Schema(implementation = ReportCreateRequest.class),

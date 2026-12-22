@@ -5,6 +5,7 @@ import com.keepit.rental.entity.RentalStatus;
 import com.keepit.rental.exception.RentalErrorCode;
 import com.keepit.rental.exception.RentalException;
 import com.keepit.rental.repository.RentalRepository;
+import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.report.dto.ReportIdResponse;
 import com.keepit.report.entity.Report;
 import com.keepit.report.entity.ReportType;
@@ -12,11 +13,15 @@ import com.keepit.report.exception.ReportErrorCode;
 import com.keepit.report.exception.ReportException;
 import com.keepit.report.repository.ReportRepository;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -43,12 +48,17 @@ public class ReportService {
 
 	private final ReportRepository reportRepository;
 	private final RentalRepository rentalRepository;
+	private final RentalSupportRepository supportRepository;
 
 	/**
 	 * 문제 신고를 접수한다. 거래 당사자(옷 주인·대여자)만 할 수 있고, 같은 거래에 여러 번 넣을 수 있다.
 	 * 운영자가 모아서 판단하므로 접수 자체는 막지 않는다.
+	 *
+	 * <p>처리 중인 신고가 있으면 양쪽 회원 모두 탈퇴할 수 없으므로(UserRentalCleanupService),
+	 * 신청·수락과 같은 방식으로 두 참여자 행을 잠근 뒤에 저장한다. 잠그지 않으면 탈퇴가
+	 * "열린 신고 없음"으로 판정한 직후 이 신고가 커밋되어 탈퇴 차단이 그냥 지나칠 수 있다.
 	 */
-	@Transactional
+	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public ReportIdResponse report(Long userId, Long rentalId, ReportType type, String content) {
 		// 신고 대상 거래를 찾는다.
 		Rental rental = rentalRepository.findById(rentalId)
@@ -68,6 +78,9 @@ public class ReportService {
 			throw new ReportException(ReportErrorCode.REPORT_CONTENT_REQUIRED);
 		}
 
+		// 신고를 저장하는 동안 어느 쪽도 탈퇴하지 못하게 두 참여자 행을 잠그고 최신 상태를 확인한다.
+		lockAndCheckParticipants(List.of(rental.getOwner().getId(), rental.getBorrower().getId()));
+
 		// 거래 상태는 그대로 두고 신고만 쌓는다. 처리 상태는 엔티티에서 접수(RECEIVED)로 시작한다.
 		Report report = reportRepository.save(Report.builder()
 				.rental(rental)
@@ -76,6 +89,18 @@ public class ReportService {
 				.content(detail)
 				.build());
 		return new ReportIdResponse(report.getId());
+	}
+
+	/** 신청·수락과 같은 잠금을 써서 탈퇴와 순서를 맞춘다. 탈퇴한 참여자가 있으면 접수하지 않는다. */
+	private void lockAndCheckParticipants(List<Long> userIds) {
+		Map<Long, UserStatus> statuses = supportRepository.lockUserStatuses(userIds);
+		if (!statuses.keySet().containsAll(userIds)) {
+			throw new RentalException(RentalErrorCode.USER_NOT_FOUND);
+		}
+		// 탈퇴한 쪽이 누구인지는 밝히지 않는다.
+		if (statuses.containsValue(UserStatus.DELETED)) {
+			throw new RentalException(RentalErrorCode.RENTAL_PARTICIPANT_DELETED);
+		}
 	}
 
 	/** 이 거래에서 신고자로 기록할 회원. 당사자가 아니면 권한 오류를 낸다. */
