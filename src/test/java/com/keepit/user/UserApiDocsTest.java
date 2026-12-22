@@ -36,9 +36,11 @@ class UserApiDocsTest {
 	@Test
 	@DisplayName("내 프로필 문서는 전화번호·집계 기준과 인증 오류 예시를 제공한다")
 	void documentsMyProfileResponseAndErrors() throws Exception {
-		// 실제 OpenAPI에서 성공 예시와 이 경로에서 사용하는 응답 스키마를 확인한다.
+		// 별도 화면 번호가 없는 조회 제목과 성공 예시, 응답 스키마를 확인한다.
 		JsonNode document = readApiDocs();
-		JsonNode responses = document.path("paths").path("/api/v1/users/me").at("/get/responses");
+		JsonNode operation = document.path("paths").path("/api/v1/users/me").path("get");
+		assertThat(operation.path("summary").asString()).isEqualTo("내 프로필 조회");
+		JsonNode responses = operation.path("responses");
 		JsonNode success = responses.path("200").at(JSON_CONTENT);
 		JsonNode example = success.at("/examples/MY_PROFILE/value");
 		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");
@@ -63,10 +65,11 @@ class UserApiDocsTest {
 	@Test
 	@DisplayName("내 프로필 수정 문서는 선택 입력과 사진 첨부 예시, 조회와 같은 응답 및 오류를 제공한다")
 	void documentsMyProfileUpdateRequestAndResponses() throws Exception {
-		// PATCH 설명은 생략된 항목을 유지하고 빈 문자열을 검증하는 규칙을 안내한다.
+		// MYP 표기와 생략된 항목·빈 문자열을 처리하는 규칙을 확인한다.
 		JsonNode document = readApiDocs();
 		JsonNode profilePath = document.path("paths").path("/api/v1/users/me");
 		JsonNode patch = profilePath.path("patch");
+		assertThat(patch.path("summary").asString()).isEqualTo("내 프로필 수정 (MYP)");
 		assertThat(patch.path("description").asString()).contains("생략", "기존 값", "빈 문자열");
 
 		// multipart 스키마에는 선택 속성 세 개가 있고 사진은 바이너리 파일로 표시된다.
@@ -110,9 +113,11 @@ class UserApiDocsTest {
 	@Test
 	@DisplayName("회원 프로필 문서는 활동 요약과 오류 예시를 제공하고 전화번호를 제외한다")
 	void documentsPublicProfileResponseAndErrors() throws Exception {
-		// 성공 예시와 스키마 모두 가입 시각과 세 집계 필드를 포함하고 전화번호는 노출하지 않는다.
+		// 다른 회원의 프로필 화면 번호와 공개 응답 필드를 확인한다.
 		JsonNode document = readApiDocs();
-		JsonNode responses = document.path("paths").path("/api/v1/users/{userId}").at("/get/responses");
+		JsonNode operation = document.path("paths").path("/api/v1/users/{userId}").path("get");
+		assertThat(operation.path("summary").asString()).isEqualTo("회원 프로필 조회 (BRW-220)");
+		JsonNode responses = operation.path("responses");
 		JsonNode success = responses.path("200").at(JSON_CONTENT);
 		JsonNode example = success.at("/examples/USER_PROFILE/value");
 		assertThat(example.path("code").asString()).isEqualTo("SUCCESS_200");

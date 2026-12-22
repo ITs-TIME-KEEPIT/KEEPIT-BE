@@ -43,7 +43,7 @@ public interface UserApiDocs {
 
 	// 공개 조회에는 전역 인증 요구사항을 적용하지 않고 등록 전 확인 절차를 안내한다.
 	@SecurityRequirements()
-	@Operation(summary = "닉네임 중복 확인", description = """
+	@Operation(summary = "닉네임 중복 확인 (AUTH-110)", description = """
 			인증이 필요 없는 공개 API다. `Authorization` 헤더 없이 호출한다. `signupToken`이나 `accessToken`을 보내도 검사하지 않는다.
 
 			프로필 등록 전 닉네임 중복 확인 버튼을 눌렀을 때 사용한다. 닉네임은 양끝 ASCII 공백을 제거한 뒤 완성형 한글(가~힣)·영문·숫자 2~10자여야 한다. 대소문자를 구분한다. 탈퇴가 완료되면 기존 닉네임을 즉시 사용할 수 있다. 정지 회원의 닉네임은 계속 사용 중으로 처리한다.
@@ -112,7 +112,7 @@ public interface UserApiDocs {
 			String profileImage) {}
 
 	// 폼은 요청 본문 스키마에 모아 표시하고 등록 토큰은 헤더로 안내한다.
-	@Operation(summary = "회원 프로필 등록", description = """
+	@Operation(summary = "회원 프로필 등록 (AUTH-110)", description = """
 			먼저 로그인 API를 호출해 `data.status=PROFILE_REQUIRED`와 `data.signupToken`을 받아야 한다. 현재 카카오 로그인은 `POST /api/v1/auth/kakao/login`이다.
 
 			탈퇴 후 같은 카카오 계정으로 다시 로그인하면 새 회원 ID가 발급된다. 새 등록 토큰으로 프로필을 등록하고 필수 약관에 다시 동의해야 한다.
@@ -247,7 +247,7 @@ public interface UserApiDocs {
 			String profileImage) {}
 
 	// 앱이 화면을 채우고 변경한 항목만 보내도록 인증과 폼 예시를 안내한다.
-	@Operation(summary = "내 프로필 수정", description = """
+	@Operation(summary = "내 프로필 수정 (MYP)", description = """
 			`Authorization: Bearer <KEEPIT accessToken>`으로 로그인한 본인의 프로필만 수정한다. 응답은 `GET /api/v1/users/me`와 같은 형식이다.
 
 			`multipart/form-data`의 `nickname`, `phone`, `profileImage`는 모두 선택이다. 생략한 항목은 기존 값을 유지한다. `nickname`과 `phone`의 빈 문자열은 형식 오류다. 세 항목을 모두 생략하거나 파일명과 내용이 모두 빈 미선택 사진 파트만 보내면 `400 USER_400_1`을 반환한다.
@@ -328,7 +328,7 @@ public interface UserApiDocs {
 			@Parameter(hidden = true) MultipartFile profileImage);
 
 	// 본인의 ID로 조회해도 같은 공개 프로필과 활동 요약을 반환한다.
-	@Operation(summary = "회원 프로필 조회", description = """
+	@Operation(summary = "회원 프로필 조회 (BRW-220)", description = """
 			KEEPIT 액세스 토큰으로 지정한 회원의 공개 프로필과 활동 요약을 조회한다.
 			활동 요약에는 조회 대상 회원의 옷 개수(`clothesCount`), 진행 중 거래 건수(`inProgressRentalCount`), 완료 거래 건수(`completedRentalCount`)가 포함된다.
 			본인의 ID로 요청해도 같은 응답 형식을 사용한다. 전화번호는 내 프로필 조회에서 본인에게 제공하며, 다른 회원의 전화번호는 이 응답에 담지 않는다. 거래 상대의 번호는 거래 상세(`GET /api/v1/rentals/{rentalId}`)에서 제공한다.
