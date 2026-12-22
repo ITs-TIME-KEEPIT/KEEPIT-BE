@@ -30,6 +30,9 @@ public record RentalCheckpointResponse(
 			@Schema(description = "촬영 시각(서버가 사진을 받은 시각 중 가장 이른 것). 사진이 없으면 null",
 					example = "2026-11-14T13:52:00")
 			LocalDateTime takenAt,
+			@Schema(description = "바로 앞 단계를 찍고 나서 이 단계까지 걸린 시간(분). "
+					+ "1단계이거나 두 단계 중 한쪽이라도 아직 안 찍었으면 null", example = "208")
+			Long elapsedMinutesFromPrevious,
 			@Schema(description = "사진 목록. 아직 안 찍었으면 빈 목록")
 			List<Photo> photos
 	) {
