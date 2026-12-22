@@ -75,7 +75,8 @@ public class RentalController {
 	}
 
 	@Operation(summary = "대여 신청 비용·조건 확인 (RENT-410)",
-			description = "신청과 같은 검증을 거쳐 대여료·택배비·총액·세탁 조건을 계산한다. 저장하지 않는다.")
+			description = "신청과 같은 검증을 거쳐 대여료·택배비·총액·세탁 조건을 계산한다. 저장하지 않는다. "
+					+ "택배 거래가 연휴에 걸리면 holidayDeliveryNotice에 안내가 담긴다. 안내일 뿐이라 신청을 막지 않는다.")
 	@PostMapping("/clothes/{clothesId}/rental-quotes")
 	public SuccessResponse<RentalQuoteResponse> quote(
 			@AuthenticationPrincipal Long userId,

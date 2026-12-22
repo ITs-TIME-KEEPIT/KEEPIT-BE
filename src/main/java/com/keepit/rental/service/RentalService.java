@@ -58,6 +58,7 @@ public class RentalService {
 	private final RentalSupportRepository supportRepository;
 	private final RentalPhotoRepository rentalPhotoRepository;
 	private final RentalSchedulePolicy schedulePolicy;
+	private final HolidayDeliveryNoticePolicy holidayDeliveryNoticePolicy;
 	private final Clock clock;
 	private final ImageFileStorage imageFileStorage;
 
@@ -92,7 +93,12 @@ public class RentalService {
 	/** 신청 전 비용·조건 확인. 신청과 같은 검증을 거치고, 저장은 하지 않는다. */
 	public RentalQuoteResponse quote(Long borrowerId, Long clothingId, RentalPeriod period, TradeMethod tradeMethod) {
 		Rental draft = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
-		return RentalQuoteResponse.from(draft);
+		RentalQuoteResponse quote = RentalQuoteResponse.from(draft);
+
+		// 택배가 연휴에 걸리면 안내를 함께 준다. 안내일 뿐이라 신청을 막지 않는다
+		return holidayDeliveryNoticePolicy.noticeFor(period, tradeMethod)
+				.map(quote::withHolidayNotice)
+				.orElse(quote);
 	}
 
 	/**
