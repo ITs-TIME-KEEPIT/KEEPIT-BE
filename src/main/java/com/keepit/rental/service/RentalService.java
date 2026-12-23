@@ -34,6 +34,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +45,7 @@ import org.springframework.util.StringUtils;
  * 규칙 판단은 {@link Rental}(상태)과 {@link RentalSchedulePolicy}(날짜)에 맡기고,
  * 여기서는 필요한 데이터를 모으고, 권한을 확인하고, 결과와 이력을 저장한다.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -95,10 +97,18 @@ public class RentalService {
 		Rental draft = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
 		RentalQuoteResponse quote = RentalQuoteResponse.from(draft);
 
-		// 택배가 연휴에 걸리면 안내를 함께 준다. 안내일 뿐이라 신청을 막지 않는다
-		return holidayDeliveryNoticePolicy.noticeFor(period, tradeMethod)
-				.map(quote::withHolidayNotice)
-				.orElse(quote);
+		// 택배가 연휴에 걸리면 안내를 함께 준다. 안내일 뿐이라 신청을 막지 않는다.
+		// 안내를 못 가져와도 비용 확인 자체는 돌려줘야 해서 여기서 끊는다 — 안내가 빠지면
+		// 화면에서 그 줄만 안 보이지만, 예외를 그대로 올리면 금액까지 못 받는다
+		try {
+			return holidayDeliveryNoticePolicy.noticeFor(period, tradeMethod)
+					.map(quote::withHolidayNotice)
+					.orElse(quote);
+		} catch (RuntimeException e) {
+			log.warn("연휴 택배 안내를 가져오지 못해 비용만 돌려줍니다. clothingId={}, period={}~{}",
+					clothingId, period.startDate(), period.endDate(), e);
+			return quote;
+		}
 	}
 
 	/**
