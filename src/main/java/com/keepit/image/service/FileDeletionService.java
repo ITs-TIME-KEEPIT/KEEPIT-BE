@@ -10,6 +10,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import lombok.extern.slf4j.Slf4j;
@@ -63,7 +64,9 @@ public class FileDeletionService {
 			return;
 		}
 		// 파일 삭제 작업도 탈퇴와 함께 커밋되도록 저장하고 첫 시도에 쓸 ID를 모은다.
-		List<Long> ids = tasks.saveAll(pending).stream().map(FileDeletionTask::getId).toList();
+		List<Long> ids = tasks.saveAll(pending).stream()
+				.map(task -> Objects.requireNonNull(task.getId(), "저장된 파일 삭제 작업의 ID가 없습니다"))
+				.toList();
 
 		// 롤백 시에는 파일을 보존하고, 커밋 직후 서버가 내려가도 대기 행은 재시도 대상에 남는다.
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

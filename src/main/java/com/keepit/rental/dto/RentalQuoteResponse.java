@@ -36,10 +36,18 @@ public record RentalQuoteResponse(
 		@Schema(description = "세탁 주체. BORROWER=빌린 사람, OWNER=주인", example = "BORROWER")
 		LaundryBy laundryBy,
 		@Schema(description = "세탁 방법. DRY_CLEAN=드라이클리닝, DISCUSS=연락해서 정함", example = "DRY_CLEAN")
-		LaundryMethod laundryMethod
+		LaundryMethod laundryMethod,
+		@Schema(description = "연휴 택배 안내. 택배 거래가 연휴에 걸칠 때만 담기고, 아니면 null")
+		HolidayDeliveryNotice holidayDeliveryNotice
 ) {
 
-	/** 저장하지 않은 신청 객체에서 비용을 꺼낸다. */
+	/** 연휴 안내만 얹은 응답을 새로 만든다. 비용은 그대로 둔다. */
+	public RentalQuoteResponse withHolidayNotice(HolidayDeliveryNotice notice) {
+		return new RentalQuoteResponse(clothingId, startDate, endDate, rentalDays, tradeMethod, rentalFee,
+				deliveryFee, totalFee, returnDeliveryPaidByBorrower, laundryBy, laundryMethod, notice);
+	}
+
+	/** 저장하지 않은 신청 객체에서 비용을 꺼낸다. 연휴 안내는 담기지 않는다. */
 	public static RentalQuoteResponse from(Rental draft) {
 		int deliveryFee = draft.getAppliedDeliveryFee() == null ? 0 : draft.getAppliedDeliveryFee();
 		boolean delivery = draft.getTradeMethod() == TradeMethod.DELIVERY;
@@ -54,7 +62,8 @@ public record RentalQuoteResponse(
 				draft.getAppliedRentalFee() + deliveryFee,
 				delivery,
 				draft.getAppliedLaundryBy(),
-				draft.getAppliedLaundryMethod());
+				draft.getAppliedLaundryMethod(),
+				null);
 	}
 
 }

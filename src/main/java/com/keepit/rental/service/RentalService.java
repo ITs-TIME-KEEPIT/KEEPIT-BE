@@ -7,6 +7,8 @@ import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
+import com.keepit.holiday.PublicHolidayCalendar;
+import com.keepit.rental.dto.RentalAvailabilityResponse.PublicHolidayDate;
 import com.keepit.rental.dto.RentalAvailabilityResponse.UnavailableDate;
 import com.keepit.rental.dto.RentalMemberDisplay;
 import com.keepit.rental.dto.RentalQuoteResponse;
@@ -34,6 +36,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +47,7 @@ import org.springframework.util.StringUtils;
  * 규칙 판단은 {@link Rental}(상태)과 {@link RentalSchedulePolicy}(날짜)에 맡기고,
  * 여기서는 필요한 데이터를 모으고, 권한을 확인하고, 결과와 이력을 저장한다.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -58,8 +62,10 @@ public class RentalService {
 	private final RentalSupportRepository supportRepository;
 	private final RentalPhotoRepository rentalPhotoRepository;
 	private final RentalSchedulePolicy schedulePolicy;
+	private final HolidayDeliveryNoticePolicy holidayDeliveryNoticePolicy;
 	private final Clock clock;
 	private final ImageFileStorage imageFileStorage;
+	private final PublicHolidayCalendar holidayCalendar;
 
 	/** 대여 가능 일정. from·to를 안 주면 오늘부터 60일. 오늘 이전은 보여주지 않는다. */
 	public RentalAvailabilityResponse getAvailability(Long clothingId, LocalDate from, LocalDate to) {
@@ -84,15 +90,33 @@ public class RentalService {
 					.ifPresent(reason -> delivery.add(new UnavailableDate(d, reason)));
 		}
 
+		// 달력에 빨간 날로 표시할 공휴일. 신청을 막는 날이 아니라서 위 두 목록과 따로 간다
+		List<PublicHolidayDate> holidays = holidayCalendar.between(start, end).entrySet().stream()
+				.map(entry -> new PublicHolidayDate(entry.getKey(), entry.getValue()))
+				.toList();
+
 		boolean rentable = clothing.getStatus() == ClothingStatus.AVAILABLE && clothing.getDeletedAt() == null;
 		return new RentalAvailabilityResponse(clothingId, start, end, rentable, clothing.isDeliveryAvailable(),
-				RentalSchedulePolicy.MAX_RENTAL_DAYS, direct, delivery);
+				RentalSchedulePolicy.MAX_RENTAL_DAYS, direct, delivery, holidays);
 	}
 
 	/** 신청 전 비용·조건 확인. 신청과 같은 검증을 거치고, 저장은 하지 않는다. */
 	public RentalQuoteResponse quote(Long borrowerId, Long clothingId, RentalPeriod period, TradeMethod tradeMethod) {
 		Rental draft = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
-		return RentalQuoteResponse.from(draft);
+		RentalQuoteResponse quote = RentalQuoteResponse.from(draft);
+
+		// 택배가 연휴에 걸리면 안내를 함께 준다. 안내일 뿐이라 신청을 막지 않는다.
+		// 안내를 못 가져와도 비용 확인 자체는 돌려줘야 해서 여기서 끊는다 — 안내가 빠지면
+		// 화면에서 그 줄만 안 보이지만, 예외를 그대로 올리면 금액까지 못 받는다
+		try {
+			return holidayDeliveryNoticePolicy.noticeFor(period, tradeMethod)
+					.map(quote::withHolidayNotice)
+					.orElse(quote);
+		} catch (RuntimeException e) {
+			log.warn("연휴 택배 안내를 가져오지 못해 비용만 돌려줍니다. clothingId={}, period={}~{}",
+					clothingId, period.startDate(), period.endDate(), e);
+			return quote;
+		}
 	}
 
 	/**

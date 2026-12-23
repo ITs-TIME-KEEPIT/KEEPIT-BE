@@ -149,7 +149,8 @@ class RentalControllerTest {
 				10L, from, to, true, true, 7,
 				List.of(new RentalAvailabilityResponse.UnavailableDate(LocalDate.of(2026, 11, 20),
 						UnavailableReason.RESERVED)),
-				List.of()));
+				List.of(),
+				List.of(new RentalAvailabilityResponse.PublicHolidayDate(LocalDate.of(2026, 11, 11), "테스트공휴일"))));
 
 		mockMvc.perform(get("/api/v1/clothes/10/availability")
 						.param("from", "2026-11-11").param("to", "2026-11-30"))
@@ -393,10 +394,10 @@ class RentalControllerTest {
 	void 사진_비교는_로그인한_사용자로_4단계를_돌려준다() throws Exception {
 		when(checkpointService.getCheckpoints(BORROWER_ID, 1L)).thenReturn(new RentalCheckpointResponse(1L, List.of(
 				new RentalCheckpointResponse.Stage(RentalCheckpointResponse.Step.REGISTER, ActorType.OWNER,
-						LocalDateTime.of(2026, 11, 1, 10, 12), List.of(new RentalCheckpointResponse.Photo(
+						LocalDateTime.of(2026, 11, 1, 10, 12), null, List.of(new RentalCheckpointResponse.Photo(
 								PhotoPart.FRONT, "https://img/front.jpg", LocalDateTime.of(2026, 11, 1, 10, 12)))),
 				new RentalCheckpointResponse.Stage(RentalCheckpointResponse.Step.HANDOVER, ActorType.OWNER, null,
-						List.of()))));
+						null, List.of()))));
 
 		mockMvc.perform(get("/api/v1/rentals/1/checkpoints"))
 				.andExpect(status().isOk())

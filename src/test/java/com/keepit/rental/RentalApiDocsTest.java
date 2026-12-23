@@ -121,7 +121,34 @@ class RentalApiDocsTest {
 				// 체크포인트 등록·비교는 각자 이름
 				.andExpect(jsonPath("$.components.schemas.CheckpointPhotoUploadItem.properties.imageId").exists())
 				.andExpect(jsonPath("$.components.schemas.CheckpointPhoto.properties.imageUrl").exists())
-				.andExpect(jsonPath("$.components.schemas.CheckpointStage.properties.step").exists());
+				.andExpect(jsonPath("$.components.schemas.CheckpointStage.properties.step").exists())
+				// 화면이 단계 간 경과 시간을 보여주므로 스키마에 드러나 있어야 한다
+				.andExpect(jsonPath("$.components.schemas.CheckpointStage.properties.elapsedMinutesFromPrevious.type")
+						.value("integer"));
+	}
+
+	@Test
+	void 연휴_안내_스키마는_이름이_겹치지_않고_마감일이_빌_수_있다고_적혀_있다() throws Exception {
+		// 연휴 안내는 비용 확인 응답에만 붙는다. 다른 스키마 이름과 겹치면 문서가 섞인다
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.components.schemas.RentalQuoteResponse.properties.holidayDeliveryNotice")
+						.exists())
+				.andExpect(jsonPath("$.components.schemas.HolidayDeliveryNotice.properties.deliveryCutoffDate.description")
+						.value(Matchers.containsString("공지가 나오기 전이면 null")))
+				.andExpect(jsonPath("$.components.schemas.HolidayDeliveryNotice.properties.expectedArrivalDate")
+						.exists());
+	}
+
+	@Test
+	void 공휴일_스키마는_다른_날짜_타입과_이름이_겹치지_않는다() throws Exception {
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.components.schemas.PublicHolidayDate.properties.date").exists())
+				.andExpect(jsonPath("$.components.schemas.PublicHolidayDate.properties.name").exists())
+				// 막힌 날짜는 사유를 담는 따로 있는 스키마다
+				.andExpect(jsonPath("$.components.schemas.UnavailableDate.properties.reason").exists())
+				.andExpect(jsonPath("$.components.schemas.RentalAvailabilityResponse.properties.holidays").exists());
 	}
 
 	@Test
