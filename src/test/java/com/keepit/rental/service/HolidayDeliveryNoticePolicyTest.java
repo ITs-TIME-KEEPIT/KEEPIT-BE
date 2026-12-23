@@ -92,13 +92,15 @@ class HolidayDeliveryNoticePolicyTest {
 
 	@Test
 	void 예상_도착일은_받는_날에서_배송_기간만큼_당긴_날이다() {
+		// 2/3에 받으려면 2/1부터 배송이 시작돼야 하고, 그 구간이 연휴 안내 구간(1/23~2/9)에 걸린다.
+		// 연휴가 끝난 뒤 날짜로 재면 실제로는 안내가 뜨지 않아 계산을 확인하는 뜻이 없어진다
 		givenHoliday();
 
 		Optional<HolidayDeliveryNotice> notice = policy.noticeFor(
-				new RentalPeriod(LocalDate.of(2027, 2, 14), LocalDate.of(2027, 2, 16)), TradeMethod.DELIVERY);
+				new RentalPeriod(LocalDate.of(2027, 2, 3), LocalDate.of(2027, 2, 5)), TradeMethod.DELIVERY);
 
 		assertThat(notice).isPresent();
-		assertThat(notice.get().expectedArrivalDate()).isEqualTo(LocalDate.of(2027, 2, 12));
+		assertThat(notice.get().expectedArrivalDate()).isEqualTo(LocalDate.of(2027, 2, 1));
 	}
 
 	@Test
