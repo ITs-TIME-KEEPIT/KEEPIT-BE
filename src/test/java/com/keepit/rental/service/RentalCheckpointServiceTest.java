@@ -230,6 +230,52 @@ class RentalCheckpointServiceTest {
 			assertThat(response.stages().get(1).takenAt()).isEqualTo(NOW);
 			assertThat(response.stages().get(2).photos()).isEmpty();
 			assertThat(response.stages().get(2).takenAt()).isNull();
+			// 아직 안 찍은 단계는 경과 시간도 낼 수 없다
+			assertThat(response.stages().get(2).elapsedMinutesFromPrevious()).isNull();
+			assertThat(response.stages().get(3).elapsedMinutesFromPrevious()).isNull();
+		}
+
+		@Test
+		void 단계_간_경과_시간을_바로_앞_단계_기준으로_준다() {
+			// 등록 13일 전 → 전달 → 2시간 뒤 수령 → 이틀 뒤 반납
+			ClothingPhoto registered = ClothingPhoto.builder().clothing(clothing).photoPart(PhotoPart.FRONT)
+					.imageKey("clothes/front.jpg").sortOrder(0).serverReceivedAt(NOW.minusDays(13)).build();
+			when(clothingPhotoRepository.findAllOfClothing(CLOTHING_ID)).thenReturn(List.of(registered));
+			when(rentalPhotoRepository.findAllOfRental(RENTAL_ID)).thenReturn(List.of(
+					photo(RentalPhotoStage.HANDOVER, NOW),
+					photo(RentalPhotoStage.RECEIVE, NOW.plusHours(2)),
+					photo(RentalPhotoStage.RETURN, NOW.plusDays(2))));
+
+			RentalCheckpointResponse response = service.getCheckpoints(BORROWER_ID, RENTAL_ID);
+
+			// 1단계는 앞 단계가 없어 null, 그다음부터 바로 앞 단계와의 차이를 분으로 준다
+			assertThat(response.stages()).extracting(RentalCheckpointResponse.Stage::elapsedMinutesFromPrevious)
+					.containsExactly(null, 13L * 24 * 60, 2L * 60, 46L * 60);
+		}
+
+		@Test
+		void 사진이_단계_순서와_다르게_올라오면_경과_시간을_주지_않는다() {
+			// 재는 기준이 서버가 사진을 받은 시각이라, 반납 사진을 먼저 올려두면 뒤 단계가 더 이른 시각이 된다.
+			// 그대로 빼면 음수가 나오는데 걸린 시간으로 읽을 수 없는 값이라 null로 둔다
+			ClothingPhoto registered = ClothingPhoto.builder().clothing(clothing).photoPart(PhotoPart.FRONT)
+					.imageKey("clothes/front.jpg").sortOrder(0).serverReceivedAt(NOW.minusDays(13)).build();
+			when(clothingPhotoRepository.findAllOfClothing(CLOTHING_ID)).thenReturn(List.of(registered));
+			when(rentalPhotoRepository.findAllOfRental(RENTAL_ID)).thenReturn(List.of(
+					photo(RentalPhotoStage.HANDOVER, NOW),
+					photo(RentalPhotoStage.RECEIVE, NOW.minusHours(3)),
+					photo(RentalPhotoStage.RETURN, NOW.plusDays(2))));
+
+			RentalCheckpointResponse response = service.getCheckpoints(BORROWER_ID, RENTAL_ID);
+
+			// 수령은 전달보다 이르니 null, 반납은 수령 기준으로 정상 계산된다
+			assertThat(response.stages()).extracting(RentalCheckpointResponse.Stage::elapsedMinutesFromPrevious)
+					.containsExactly(null, 13L * 24 * 60, null, 51L * 60);
+		}
+
+		private RentalPhoto photo(RentalPhotoStage stage, java.time.LocalDateTime receivedAt) {
+			return RentalPhoto.builder().rental(rental).uploader(rental.getOwner())
+					.stage(stage).photoPart(PhotoPart.FRONT).imageKey("rentals/" + stage + ".jpg")
+					.sortOrder(0).serverReceivedAt(receivedAt).build();
 		}
 
 		@Test
