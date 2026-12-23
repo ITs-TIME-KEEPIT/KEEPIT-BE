@@ -154,19 +154,29 @@ public class RentalCheckpointService {
 	 * 단계 간 경과 시간을 채운다 (TRD-550). 분쟁 때 "받고 나서 얼마 만에 반납했는지"를 보는 값이라
 	 * 바로 앞 단계와의 차이만 준다. 중간 단계를 건너뛰고 재면 실제보다 긴 시간이 나와서 오해를 부른다.
 	 * 1단계이거나 두 단계 중 한쪽이라도 아직 안 찍었으면 null이다.
+	 *
+	 * <p>뒤 단계가 앞 단계보다 이른 시각일 때도 null로 둔다. 재는 기준이 촬영 시각이 아니라
+	 * 서버가 사진을 받은 시각이라, 반납 사진을 먼저 올려두고 수령 사진을 나중에 올리면 순서가 뒤집힌다.
+	 * 그대로 빼면 화면에 "-30분" 같은 값이 찍히는데, 걸린 시간으로 읽을 수 없는 값이라 아예 주지 않는다.
 	 */
 	private static List<RentalCheckpointResponse.Stage> withElapsed(List<RentalCheckpointResponse.Stage> stages) {
 		List<RentalCheckpointResponse.Stage> filled = new ArrayList<>(stages.size());
 		LocalDateTime previousTakenAt = null;
 		for (RentalCheckpointResponse.Stage stage : stages) {
-			Long elapsed = previousTakenAt != null && stage.takenAt() != null
-					? Duration.between(previousTakenAt, stage.takenAt()).toMinutes()
-					: null;
+			Long elapsed = elapsedMinutes(previousTakenAt, stage.takenAt());
 			filled.add(new RentalCheckpointResponse.Stage(stage.step(), stage.takenBy(), stage.takenAt(),
 					elapsed, stage.photos()));
 			previousTakenAt = stage.takenAt();
 		}
 		return List.copyOf(filled);
+	}
+
+	/** 두 시각의 차이(분). 한쪽이 없거나 순서가 뒤집혔으면 null. */
+	private static Long elapsedMinutes(LocalDateTime previousTakenAt, LocalDateTime takenAt) {
+		if (previousTakenAt == null || takenAt == null || takenAt.isBefore(previousTakenAt)) {
+			return null;
+		}
+		return Duration.between(previousTakenAt, takenAt).toMinutes();
 	}
 
 	/** 한 단계 응답. 촬영 시각은 그 단계 사진 중 가장 이른 서버 수신 시각, 사진이 없으면 null. 경과 시간은 뒤에서 채운다. */
