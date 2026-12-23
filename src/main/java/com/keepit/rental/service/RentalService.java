@@ -7,6 +7,8 @@ import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
+import com.keepit.holiday.PublicHolidayCalendar;
+import com.keepit.rental.dto.RentalAvailabilityResponse.PublicHolidayDate;
 import com.keepit.rental.dto.RentalAvailabilityResponse.UnavailableDate;
 import com.keepit.rental.dto.RentalMemberDisplay;
 import com.keepit.rental.dto.RentalQuoteResponse;
@@ -63,6 +65,7 @@ public class RentalService {
 	private final HolidayDeliveryNoticePolicy holidayDeliveryNoticePolicy;
 	private final Clock clock;
 	private final ImageFileStorage imageFileStorage;
+	private final PublicHolidayCalendar holidayCalendar;
 
 	/** 대여 가능 일정. from·to를 안 주면 오늘부터 60일. 오늘 이전은 보여주지 않는다. */
 	public RentalAvailabilityResponse getAvailability(Long clothingId, LocalDate from, LocalDate to) {
@@ -87,9 +90,14 @@ public class RentalService {
 					.ifPresent(reason -> delivery.add(new UnavailableDate(d, reason)));
 		}
 
+		// 달력에 빨간 날로 표시할 공휴일. 신청을 막는 날이 아니라서 위 두 목록과 따로 간다
+		List<PublicHolidayDate> holidays = holidayCalendar.between(start, end).entrySet().stream()
+				.map(entry -> new PublicHolidayDate(entry.getKey(), entry.getValue()))
+				.toList();
+
 		boolean rentable = clothing.getStatus() == ClothingStatus.AVAILABLE && clothing.getDeletedAt() == null;
 		return new RentalAvailabilityResponse(clothingId, start, end, rentable, clothing.isDeliveryAvailable(),
-				RentalSchedulePolicy.MAX_RENTAL_DAYS, direct, delivery);
+				RentalSchedulePolicy.MAX_RENTAL_DAYS, direct, delivery, holidays);
 	}
 
 	/** 신청 전 비용·조건 확인. 신청과 같은 검증을 거치고, 저장은 하지 않는다. */

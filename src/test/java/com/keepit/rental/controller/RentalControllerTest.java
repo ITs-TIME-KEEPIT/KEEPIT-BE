@@ -149,7 +149,8 @@ class RentalControllerTest {
 				10L, from, to, true, true, 7,
 				List.of(new RentalAvailabilityResponse.UnavailableDate(LocalDate.of(2026, 11, 20),
 						UnavailableReason.RESERVED)),
-				List.of()));
+				List.of(),
+				List.of(new RentalAvailabilityResponse.PublicHolidayDate(LocalDate.of(2026, 11, 11), "테스트공휴일"))));
 
 		mockMvc.perform(get("/api/v1/clothes/10/availability")
 						.param("from", "2026-11-11").param("to", "2026-11-30"))

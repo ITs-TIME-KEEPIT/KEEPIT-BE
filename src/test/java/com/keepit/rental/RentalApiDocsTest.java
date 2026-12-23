@@ -138,6 +138,17 @@ class RentalApiDocsTest {
 	}
 
 	@Test
+	void 공휴일_스키마는_다른_날짜_타입과_이름이_겹치지_않는다() throws Exception {
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.components.schemas.PublicHolidayDate.properties.date").exists())
+				.andExpect(jsonPath("$.components.schemas.PublicHolidayDate.properties.name").exists())
+				// 막힌 날짜는 사유를 담는 따로 있는 스키마다
+				.andExpect(jsonPath("$.components.schemas.UnavailableDate.properties.reason").exists())
+				.andExpect(jsonPath("$.components.schemas.RentalAvailabilityResponse.properties.holidays").exists());
+	}
+
+	@Test
 	void 사진_등록_단계에는_RETURN_WASHED가_보이지_않는다() throws Exception {
 		mvc.perform(get("/v3/api-docs"))
 				.andExpect(status().isOk())
