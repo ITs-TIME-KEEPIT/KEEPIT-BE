@@ -16,7 +16,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * Flyway V12 연휴 시드가 들어갔는지, 겹침 조회가 기대대로 도는지 확인한다.
+ * Flyway V11 연휴 시드가 들어갔는지, 겹침 조회가 기대대로 도는지 확인한다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
