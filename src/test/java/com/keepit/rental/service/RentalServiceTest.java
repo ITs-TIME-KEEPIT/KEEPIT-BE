@@ -286,6 +286,18 @@ class RentalServiceTest {
 		}
 
 		@Test
+		void 연휴_조회가_실패해도_비용은_그대로_내려간다() {
+			// 안내는 덤이라 못 가져와도 금액까지 막으면 안 된다
+			when(holidayRepository.findByStartDateLessThanEqualAndEndDateGreaterThanEqualOrderByStartDate(any(), any()))
+					.thenThrow(new org.springframework.dao.DataAccessResourceFailureException("연휴 조회 실패"));
+
+			RentalQuoteResponse quote = rentalService.quote(2L, CLOTHING_ID, period(20, 22), TradeMethod.DELIVERY);
+
+			assertThat(quote.holidayDeliveryNotice()).isNull();
+			assertThat(quote.totalFee()).isEqualTo(18500);
+		}
+
+		@Test
 		void 직거래에는_연휴_안내가_담기지_않는다() {
 			RentalQuoteResponse quote = rentalService.quote(2L, CLOTHING_ID, period(20, 22), TradeMethod.DIRECT);
 
