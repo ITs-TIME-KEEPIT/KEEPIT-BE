@@ -29,10 +29,20 @@ public record RentalAvailabilityResponse(
 		@Schema(description = "직거래로 고를 수 없는 날짜와 사유")
 		List<UnavailableDate> directUnavailableDates,
 		@Schema(description = "택배로 고를 수 없는 날짜와 사유. 배송 기간 때문에 직거래보다 넓다")
-		List<UnavailableDate> deliveryUnavailableDates
+		List<UnavailableDate> deliveryUnavailableDates,
+		@Schema(description = "조회 구간 안의 공휴일. 달력에 빨간 날로 표시하는 용도이고, 신청을 막지는 않는다")
+		List<PublicHolidayDate> holidays
 ) {
 
 	public record UnavailableDate(LocalDate date, UnavailableReason reason) {
+	}
+
+	/** Swagger 스키마 이름이 다른 날짜 타입과 겹치지 않게 따로 이름을 준다. */
+	@Schema(name = "PublicHolidayDate", description = "공휴일 하루")
+	public record PublicHolidayDate(
+			@Schema(description = "공휴일 날짜", example = "2027-01-01") LocalDate date,
+			@Schema(description = "공휴일 이름", example = "신정") String name
+	) {
 	}
 
 }
