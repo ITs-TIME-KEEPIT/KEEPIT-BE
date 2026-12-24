@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.keepit.TestcontainersConfiguration;
+import com.keepit.support.MySqlRootJdbc;
 import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.global.config.ClockConfig;
 import com.keepit.notification.entity.NotificationType;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -83,6 +85,7 @@ class PushDeliveryServiceTest {
 	@Autowired private TransactionTemplate transaction;
 	@Autowired private DataSource dataSource;
 	@Autowired private JdbcTemplate jdbc;
+	@Autowired private JdbcConnectionDetails connectionDetails;
 	@Autowired private MockMvc mvc;
 	@Autowired private AtomicReference<Instant> testTime;
 	@MockitoSpyBean private RecordingPushSender sender;
@@ -487,7 +490,9 @@ class PushDeliveryServiceTest {
 		addTask(notificationId, healthyDevice, NOW);
 
 		// 전용 스키마에서 첫 작업 삭제만 DB가 거절하게 해 실제 트랜잭션 실패를 만든다.
-		jdbc.execute("""
+		// binlog가 켜진 컨테이너에서는 일반 계정이 트리거를 만들 수 없어 root 연결을 쓴다.
+		JdbcTemplate rootJdbc = MySqlRootJdbc.of(connectionDetails);
+		rootJdbc.execute("""
 				CREATE TRIGGER push_test_reject_delete BEFORE DELETE ON push_delivery_tasks FOR EACH ROW
 				BEGIN
 				    IF OLD.id = %d THEN
@@ -502,7 +507,7 @@ class PushDeliveryServiceTest {
 			assertThat(taskRows(healthyDevice)).isEmpty();
 		} finally {
 			// 이후 테스트의 정리나 재시도가 임시 트리거의 영향을 받지 않게 한다.
-			jdbc.execute("DROP TRIGGER push_test_reject_delete");
+			rootJdbc.execute("DROP TRIGGER push_test_reject_delete");
 		}
 	}
 
@@ -609,7 +614,8 @@ class PushDeliveryServiceTest {
 
 	private boolean isWaitingForDeviceLock() {
 		// 별도 연결에서 MySQL의 락 대기를 조회해 요청 스레드가 진입했다는 신호만으로 통과하지 않게 한다.
-		return jdbc.queryForObject("""
+		// performance_schema 락 정보는 일반 계정이 읽을 수 없어 root 연결로 조회한다.
+		return MySqlRootJdbc.of(connectionDetails).queryForObject("""
 				SELECT COUNT(*)
 				FROM performance_schema.data_lock_waits w
 				JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID

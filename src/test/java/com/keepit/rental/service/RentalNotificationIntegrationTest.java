@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.keepit.TestcontainersConfiguration;
+import com.keepit.support.MySqlRootJdbc;
 import com.keepit.auth.service.KakaoMemberService;
 import com.keepit.global.config.ClockConfig;
 import com.keepit.global.exception.BaseException;
@@ -52,6 +53,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -85,6 +87,7 @@ class RentalNotificationIntegrationTest {
 	@Autowired private KakaoMemberService members;
 	@Autowired private RefreshTokenRepository sessions;
 	@Autowired private JdbcTemplate jdbc;
+	@Autowired private JdbcConnectionDetails connectionDetails;
 	@Autowired private EntityManager entityManager;
 	@Autowired private PlatformTransactionManager transactionManager;
 	@Autowired private RecordingPushSender sender;
@@ -533,7 +536,8 @@ class RentalNotificationIntegrationTest {
 
 	private boolean isWaitingForClothingLock() {
 		// 경쟁 요청이 호출만 된 상태와 실제 옷 행 잠금을 기다리는 상태를 구분한다.
-		return jdbc.queryForObject("""
+		// performance_schema 락 정보는 일반 계정이 읽을 수 없어 root 연결로 조회한다.
+		return MySqlRootJdbc.of(connectionDetails).queryForObject("""
 				SELECT COUNT(*)
 				FROM performance_schema.data_lock_waits w
 				JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
