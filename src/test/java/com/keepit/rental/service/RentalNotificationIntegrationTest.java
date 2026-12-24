@@ -33,6 +33,7 @@ import com.keepit.rental.repository.RentalRepository;
 import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.user.dto.UserDeleteRequest;
 import com.keepit.user.entity.User;
+import com.keepit.user.entity.UserStatus;
 import com.keepit.user.exception.UserErrorCode;
 import com.keepit.user.repository.RefreshTokenRepository;
 import com.keepit.user.repository.UserRepository;
@@ -505,6 +506,61 @@ class RentalNotificationIntegrationTest {
 	}
 
 	@Test
+	@DisplayName("탈퇴 중 같은 주인의 다른 옷을 신청하면 교착 없이 기존 신청만 취소되고 새 신청은 탈퇴로 거절된다")
+	void concurrentDeletionAndRequestForSameOwnersOtherClothingRejectsDeletedBorrowerWithoutDeadlock() throws Exception {
+		// 새 신청이 주인 A를 먼저 잠그도록 A와 탈퇴자 B의 실제 회원 ID 순서를 확인한다.
+		assertThat(owner.getId()).isLessThan(borrower.getId());
+		long outgoing = rental(clothingId, owner, borrower, RentalStatus.REQUESTED, NOW.plusHours(12), START);
+		long otherClothingId = clothing(owner);
+		Long sessionId = startSession(borrower);
+
+		// 주인의 기기가 두 대여도 기존 신청의 취소 알림은 한 건만 저장돼야 한다.
+		long firstDevice = device(owner, "withdraw-race-first");
+		long secondDevice = device(owner, "withdraw-race-second");
+
+		// 탈퇴가 B를 잠근 뒤 A에게 취소 알림을 저장하기 직전에 멈춘다.
+		var beforeCancellationNotice = new CountDownLatch(1);
+		var resumeDeletion = new CountDownLatch(1);
+		readCommitted().executeWithoutResult(status -> doAnswer(invocation -> {
+			beforeCancellationNotice.countDown();
+			awaitSignal(resumeDeletion);
+			return invocation.callRealMethod();
+		}).when(notificationService).notifyRental(any(), any(), eq(NotificationType.CANCELED)));
+
+		var workers = Executors.newFixedThreadPool(2);
+		try {
+			// 탈퇴가 첫 옷의 신청을 취소하는 동안 B가 같은 주인의 다른 옷을 신청한다.
+			var deletion = workers.submit(() -> deleteMember(borrower, sessionId));
+			assertThat(beforeCancellationNotice.await(TIMEOUT, SECONDS)).as("취소 알림 저장 직전").isTrue();
+			var request = workers.submit(() -> assertRentalError(
+					() -> rentalService.request(borrower.getId(), otherClothingId, new RentalPeriod(START, END),
+							TradeMethod.DIRECT, true),
+					RentalErrorCode.RENTAL_PARTICIPANT_DELETED));
+
+			// 탈퇴가 B만 잠그면 신청은 B에서, A까지 함께 잠그면 A에서 기다린다.
+			await().atMost(TIMEOUT, SECONDS).until(() -> isWaitingForUserLock(owner.getId(), borrower.getId()));
+			resumeDeletion.countDown();
+			deletion.get(TIMEOUT, SECONDS);
+			request.get(TIMEOUT, SECONDS);
+		} finally {
+			resumeDeletion.countDown();
+			workers.shutdownNow();
+			assertThat(workers.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+		}
+
+		// 탈퇴와 기존 신청 취소가 커밋되고 다른 옷에는 B의 신청이 남지 않아야 한다.
+		assertThat(users.findById(borrower.getId()).orElseThrow().getStatus()).isEqualTo(UserStatus.DELETED);
+		assertThat(rentalStatus(outgoing)).isEqualTo(RentalStatus.CANCELED);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM rentals WHERE clothing_id = ? AND borrower_id = ?",
+				Integer.class, otherClothingId, borrower.getId())).isZero();
+
+		// 새 신청 알림 없이 기존 신청의 취소 알림과 기기별 발송 작업만 남는다.
+		assertSignals(
+				signal(owner, NotificationType.CANCELED, outgoing, firstDevice),
+				signal(owner, NotificationType.CANCELED, outgoing, secondDevice));
+	}
+
+	@Test
 	@DisplayName("탈퇴 중 카카오 연결 해제에 실패하면 상대방 알림과 발송 작업이 함께 롤백된다")
 	void deletionRollbackRemovesCounterpartyNotificationAndTask() {
 		long outgoing = rental(clothingId, owner, borrower, RentalStatus.REQUESTED, NOW.plusHours(12), START);
@@ -619,7 +675,9 @@ class RentalNotificationIntegrationTest {
 	}
 
 	private void assertSignals(DeliveryTask... expected) {
-		assertThat(notices()).containsExactlyInAnyOrderElementsOf(List.of(expected).stream().map(DeliveryTask::notice).toList());
+		// 여러 기기가 공유하는 기대 알림만 합쳐 실제 알림 행의 중복은 검출한다.
+		List<Notice> expectedNotices = List.of(expected).stream().map(DeliveryTask::notice).distinct().toList();
+		assertThat(notices()).containsExactlyInAnyOrderElementsOf(expectedNotices);
 		assertThat(tasks()).containsExactlyInAnyOrder(expected);
 	}
 
@@ -660,7 +718,7 @@ class RentalNotificationIntegrationTest {
 	}
 
 	private boolean isWaitingForUserLock(long ownerId, long applicantId) {
-		// 두 회원의 기본 키 행에서 실제 배타 잠금 대기가 생겼을 때만 신청을 재개한다.
+		// 두 회원의 기본 키 행에서 실제 배타 잠금 대기가 생겼을 때만 멈춘 트랜잭션을 재개한다.
 		return MySqlRootJdbc.of(connectionDetails).queryForObject("""
 				SELECT COUNT(*)
 				FROM performance_schema.data_lock_waits w

@@ -102,6 +102,13 @@ public class UserDeleteService {
 	}
 
 	private User lockMemberAndEndSession(Long userId, Long sessionId) {
+		// 대기 신청 종료 알림이 FK로 상대 회원 행을 참조하므로 탈퇴자와 상대 회원을 ID 순으로 함께 잠가
+		// 같은 회원들을 ID 순으로 잠그는 대여 신청·수락과 순환 대기가 생기지 않게 한다.
+		// 옷 행을 먼저 잠갔으므로 이 상대 회원 목록은 잠금 뒤에 바뀌지 않는다.
+		TreeSet<Long> userIdsToLock = new TreeSet<>(rentalRepository.findPendingCounterpartIds(userId));
+		userIdsToLock.add(userId);
+		userRepository.lockIdsInOrder(userIdsToLock);
+
 		// 로그아웃·재로그인과 같은 회원 행을 잠가 세션 교체와 탈퇴를 직렬화한다.
 		User user = userRepository.lockById(userId)
 				.orElseThrow(() -> new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST));
