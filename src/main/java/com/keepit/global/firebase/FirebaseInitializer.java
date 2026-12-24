@@ -13,6 +13,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ResourceLoader;
 
 @Slf4j
@@ -20,10 +23,15 @@ import org.springframework.core.io.ResourceLoader;
 @RequiredArgsConstructor
 public class FirebaseInitializer {
 
+	private static final String SERVICE_ACCOUNT_PROPERTY = "firebase.service-account";
+	private static final String SERVICE_ACCOUNT_ENV = "FIREBASE_SERVICE_ACCOUNT";
+	// 부트가 붙이는 전체 설정 묶음은 개별 출처와 중복되므로 원문 조회에서 제외한다.
+	private static final String ATTACHED_SOURCE_NAME = "configurationProperties";
+
 	private final ResourceLoader resourceLoader;
+	private final Environment environment;
 
 	// 서버는 키 JSON 전체를 환경변수로 받는다. 값이 있으면 파일 위치보다 우선한다.
-	@Value("${firebase.service-account:}")
 	private String serviceAccountJson;
 
 	// 로컬은 키 파일 위치(파일명, file:, classpath:)를 받는다.
@@ -34,6 +42,9 @@ public class FirebaseInitializer {
 
 	@PostConstruct
 	public void initialize() {
+		// 키 JSON은 placeholder 해석 없이 원문으로 읽어, 해석 실패 메시지에 키가 남지 않게 한다.
+		serviceAccountJson = readRawServiceAccountJson();
+
 		// 키가 설정되지 않은 환경에서는 Firebase 초기화를 건너뛴다.
 		if (serviceAccountJson.isBlank() && serviceAccountFile.isBlank()) {
 			log.info("Firebase 서비스 계정 키가 설정되지 않아 초기화를 건너뜀");
@@ -65,6 +76,25 @@ public class FirebaseInitializer {
 					.setReadTimeout(5000)
 					.build();
 		}
+	}
+
+	private String readRawServiceAccountJson() {
+		// 명시한 설정(firebase.service-account)이 있으면 그 값을, 없으면 환경변수 원문을 우선순위 순서로 찾는다.
+		if (!(environment instanceof ConfigurableEnvironment configurable)) {
+			return "";
+		}
+		for (String name : new String[]{SERVICE_ACCOUNT_PROPERTY, SERVICE_ACCOUNT_ENV}) {
+			for (PropertySource<?> source : configurable.getPropertySources()) {
+				if (ATTACHED_SOURCE_NAME.equals(source.getName())) {
+					continue;
+				}
+				Object value = source.getProperty(name);
+				if (value != null) {
+					return value.toString();
+				}
+			}
+		}
+		return "";
 	}
 
 	private InputStream openServiceAccount() throws IOException {

@@ -109,6 +109,15 @@ class FirebaseInitializerTest {
 		assertSanitizedStartupFailure(configured, marker, output);
 	}
 
+	@Test
+	@DisplayName("서비스 계정 JSON에 해석할 수 없는 placeholder가 있어도 원문 노출 없이 기동을 중단한다")
+	void rejectsUnresolvablePlaceholderWithoutLeakingJson(CapturedOutput output) {
+		// Spring이 값을 placeholder로 해석하면 실패 메시지에 원문이 남으므로, 원문 그대로 읽어 고정 오류로 끝나는지 확인한다.
+		String marker = "placeholder-json-private-test-marker";
+		String json = "{\"type\":\"service_account\",\"private_key\":\"" + marker + "${keepit.missing.value}\"}";
+		assertSanitizedStartupFailure(runner.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + json), marker, output);
+	}
+
 	@ParameterizedTest(name = "{0} 경로")
 	@ValueSource(strings = {"file:", "classpath:", ""})
 	@DisplayName("가짜 서비스 계정으로 기본 앱을 만들고 컨텍스트 종료 시 삭제한다")
