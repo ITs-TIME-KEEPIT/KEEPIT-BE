@@ -16,3 +16,7 @@ jwt:
 logging:
   level:
     com.keepit: debug
+
+# 로컬은 src/main/resources에 둔 키 파일을 쓴다(파일은 gitignore 대상).
+firebase:
+  service-account-file: ${FIREBASE_SERVICE_ACCOUNT_FILE:keepit-952ac-firebase-adminsdk-fbsvc-d718bcbef9.json}

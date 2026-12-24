@@ -40,6 +40,8 @@ out/
 .env
 .env.*
 !.env.example
+# Firebase 서비스 계정 키 (환경변수 FIREBASE_SERVICE_ACCOUNT로만 주입)
+*firebase*.json
 *.pem
 
 ### Logs ###
