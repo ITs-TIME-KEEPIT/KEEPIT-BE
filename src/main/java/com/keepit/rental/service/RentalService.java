@@ -136,10 +136,12 @@ public class RentalService {
 		}
 
 		// 탈퇴와 잠금 순서를 맞추기 위해 신청 대상 옷을 먼저 잠근다.
-		supportRepository.findClothingForUpdate(clothingId)
+		Clothing lockedClothing = supportRepository.findClothingForUpdate(clothingId)
 				.orElseThrow(() -> new RentalException(RentalErrorCode.CLOTHING_NOT_FOUND));
-		// 신청자 행을 잠가 신청을 저장할 때까지 탈퇴가 끼어들지 못하게 한다.
-		lockAndCheckParticipants(List.of(borrowerId));
+		// 신청 저장과 주인 알림이 FK로 주인 행을 참조하므로 주인과 신청자를 ID 순으로 함께 잠가
+		// 수락(무효 대상 대여자까지 ID 순 잠금)과 순환 대기가 생기지 않게 한다. 탈퇴 검사는 신청자만 한다.
+		var userIdsToLock = new TreeSet<>(List.of(lockedClothing.getOwner().getId(), borrowerId));
+		lockAndCheckParticipants(List.copyOf(userIdsToLock), List.of(borrowerId));
 
 		// 비용 확인과 공유하는 검증을 통과한 신청만 최초 이력과 함께 저장한다.
 		Rental rental = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
@@ -335,11 +337,6 @@ public class RentalService {
 		}
 	}
 
-	private void lockAndCheckParticipants(List<Long> userIds) {
-		// 잠글 회원과 상태를 확인할 회원이 같은 경우(신청 등)에 쓴다.
-		lockAndCheckParticipants(userIds, userIds);
-	}
-
 	private void lockAndCheckParticipants(List<Long> userIdsToLock, List<Long> participantIds) {
 		// 거래에 필요한 회원 행을 단일 쿼리로 ID 순으로 잠그고 최신 상태를 읽는다.
 		Map<Long, UserStatus> statuses = supportRepository.lockUserStatuses(userIdsToLock);
@@ -347,7 +344,7 @@ public class RentalService {
 		if (!statuses.keySet().containsAll(participantIds)) {
 			throw new RentalException(RentalErrorCode.USER_NOT_FOUND);
 		}
-		// 수락 시 무효 대상 대여자의 탈퇴는 거래를 막지 않으므로 당사자만 확인한다.
+		// 수락 때 무효 대상 대여자, 신청 때 옷 주인처럼 잠그기만 하는 회원의 탈퇴는 거래를 막지 않으므로 당사자만 확인한다.
 		if (participantIds.stream().anyMatch(id -> statuses.get(id) == UserStatus.DELETED)) {
 			throw new RentalException(RentalErrorCode.RENTAL_PARTICIPANT_DELETED);
 		}

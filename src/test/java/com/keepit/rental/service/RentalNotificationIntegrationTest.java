@@ -30,6 +30,7 @@ import com.keepit.rental.entity.TradeMethod;
 import com.keepit.rental.exception.RentalErrorCode;
 import com.keepit.rental.exception.RentalException;
 import com.keepit.rental.repository.RentalRepository;
+import com.keepit.rental.repository.RentalSupportRepository;
 import com.keepit.user.dto.UserDeleteRequest;
 import com.keepit.user.entity.User;
 import com.keepit.user.exception.UserErrorCode;
@@ -94,6 +95,7 @@ class RentalNotificationIntegrationTest {
 	@Autowired private RecordingPushSender sender;
 	@MockitoBean private KakaoOAuthClient kakao;
 	@MockitoSpyBean private RentalRepository rentals;
+	@MockitoSpyBean private RentalSupportRepository supportRepository;
 	@MockitoSpyBean private NotificationService notificationService;
 	@MockitoSpyBean(name = "pushDeliveryExecutor") private ThreadPoolTaskExecutor pushExecutor;
 
@@ -230,6 +232,66 @@ class RentalNotificationIntegrationTest {
 				.containsExactlyInAnyOrder(
 						new Notice(secondBorrower.getId(), NotificationType.INVALIDATED, firstInvalidated),
 						new Notice(borrower.getId(), NotificationType.INVALIDATED, secondInvalidated));
+	}
+
+	@Test
+	@DisplayName("다른 옷의 수락으로 주인과 신청자의 신청이 무효가 돼도 새 신청과 수락은 교착 없이 성공한다")
+	void concurrentRequestAndAcceptanceInvalidatingBothApplicantsCompleteWithoutDeadlock() throws Exception {
+		// 회원 ID 순으로 수락이 C를 먼저 잠그도록 두 번째 옷의 주인 C와 신청자 D를 차례로 저장한다.
+		User secondOwner = member(881003L, "알림둘째주인");
+		User applicant = member(881004L, "알림새신청자");
+		assertThat(secondOwner.getId()).isLessThan(applicant.getId());
+		long secondClothingId = clothing(secondOwner);
+
+		// 첫 번째 옷에서 B를 수락하면 C와 D의 신청이 모두 무효가 된다.
+		LocalDateTime expiresAt = NOW.plusHours(12);
+		long accepted = rental(clothingId, owner, borrower, RentalStatus.REQUESTED, expiresAt, START);
+		long ownerRequest = rental(clothingId, owner, secondOwner, RentalStatus.REQUESTED, expiresAt, START);
+		long applicantRequest = rental(clothingId, owner, applicant, RentalStatus.REQUESTED, expiresAt, START);
+
+		// D가 회원 잠금을 얻은 뒤 새 신청을 저장하기 전까지 일정 검증 단계에서 기다리게 한다.
+		var applicantLocked = new CountDownLatch(1);
+		var resumeRequest = new CountDownLatch(1);
+		doAnswer(invocation -> {
+			applicantLocked.countDown();
+			awaitSignal(resumeRequest);
+			return invocation.callRealMethod();
+		}).when(supportRepository).findUnavailablePeriods(secondClothingId);
+
+		var workers = Executors.newFixedThreadPool(2);
+		long newRequest;
+		try {
+			// 두 번째 옷 신청이 D의 잠금을 보유한 상태에서 첫 번째 옷 수락을 시작한다.
+			var request = workers.submit(() -> rentalService.request(applicant.getId(), secondClothingId,
+					new RentalPeriod(START, END), TradeMethod.DIRECT, true));
+			assertThat(applicantLocked.await(TIMEOUT, SECONDS)).as("신청자 잠금 후 일정 검증 진입").isTrue();
+			var acceptance = workers.submit(() -> rentalService.accept(owner.getId(), accepted));
+
+			// 신청이 D만 잠그면 수락은 C를 잠근 채 D에서, 둘 다 잠그면 C에서 기다린다.
+			await().atMost(TIMEOUT, SECONDS).until(() -> isWaitingForUserLock(secondOwner.getId(), applicant.getId()));
+			resumeRequest.countDown();
+			newRequest = request.get(TIMEOUT, SECONDS);
+			acceptance.get(TIMEOUT, SECONDS);
+		} finally {
+			resumeRequest.countDown();
+			workers.shutdownNow();
+			assertThat(workers.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+		}
+
+		// 첫 번째 옷의 수락·무효 처리와 두 번째 옷에 대한 D의 새 신청이 모두 커밋돼야 한다.
+		assertThat(rentalStatus(accepted)).isEqualTo(RentalStatus.ACCEPTED);
+		assertThat(rentalStatus(ownerRequest)).isEqualTo(RentalStatus.INVALIDATED);
+		assertThat(rentalStatus(applicantRequest)).isEqualTo(RentalStatus.INVALIDATED);
+		assertThat(jdbc.queryForList("""
+				SELECT id FROM rentals WHERE clothing_id = ? AND borrower_id = ? AND status = 'REQUESTED'
+				""", Long.class, secondClothingId, applicant.getId())).containsExactly(newRequest);
+
+		// C에게는 자기 신청의 무효 알림과 자기 옷에 들어온 새 신청 알림이 각각 한 건씩 남는다.
+		assertThat(notices()).containsExactlyInAnyOrder(
+				new Notice(borrower.getId(), NotificationType.ACCEPTED, accepted),
+				new Notice(secondOwner.getId(), NotificationType.INVALIDATED, ownerRequest),
+				new Notice(applicant.getId(), NotificationType.INVALIDATED, applicantRequest),
+				new Notice(secondOwner.getId(), NotificationType.REQUEST_ARRIVED, newRequest));
 	}
 
 	@Test
@@ -595,6 +657,18 @@ class RentalNotificationIntegrationTest {
 				JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
 				WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'clothes'
 				""", Integer.class) > 0;
+	}
+
+	private boolean isWaitingForUserLock(long ownerId, long applicantId) {
+		// 두 회원의 기본 키 행에서 실제 배타 잠금 대기가 생겼을 때만 신청을 재개한다.
+		return MySqlRootJdbc.of(connectionDetails).queryForObject("""
+				SELECT COUNT(*)
+				FROM performance_schema.data_lock_waits w
+				JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+				WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'users'
+				  AND l.INDEX_NAME = 'PRIMARY' AND l.LOCK_MODE LIKE 'X%'
+				  AND l.LOCK_DATA IN (?, ?)
+				""", Integer.class, Long.toString(ownerId), Long.toString(applicantId)) > 0;
 	}
 
 	private static void awaitSignal(CountDownLatch signal) {
