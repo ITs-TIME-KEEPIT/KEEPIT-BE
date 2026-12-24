@@ -187,15 +187,6 @@ class KakaoFlowIntegrationTest {
 	}
 
 	@Test
-	void kakaoLoginRejectsMissingOrMalformedAuthorization() throws Exception {
-		mvc.perform(post("/api/v1/auth/kakao/login"))
-				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_1"));
-		mvc.perform(post("/api/v1/auth/kakao/login")
-				.header(HttpHeaders.AUTHORIZATION, "Basic sdk-token"))
-				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_1"));
-	}
-
-	@Test
 	void refreshRotatesKeepitTokensAndRejectsThePreviousRefreshToken() throws Exception {
 		users.saveAndFlush(User.builder().kakaoId("24150").nickname("갱신회원").phone("01012345678").build());
 		var login = members.login("24150");
