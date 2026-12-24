@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.keepit.support.SharedMySqlContainer;
 import java.sql.SQLException;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -14,24 +15,20 @@ import org.junit.jupiter.api.function.Executable;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.mysql.MySQLContainer;
 
-@Testcontainers
 class PushDeliveryMigrationTest {
 
 	private static final int DUPLICATE_KEY = 1062;
 	private static final int CHECK_VIOLATION = 3819;
 
-	@Container
-	private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
 	private static JdbcTemplate jdbc;
 
 	@BeforeAll
 	static void migrateToV12() {
 		// 전용 MySQL 스키마를 V11까지 올려 기존 운영 스키마에서 업그레이드하는 상황을 재현한다.
-		var dataSource = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+		var database = SharedMySqlContainer.createDatabase();
+		var dataSource = new DriverManagerDataSource(database.getJdbcUrl(), database.getUsername(),
+				database.getPassword());
 		Flyway.configure().dataSource(dataSource).target("11").load().migrate();
 		jdbc = new JdbcTemplate(dataSource);
 
