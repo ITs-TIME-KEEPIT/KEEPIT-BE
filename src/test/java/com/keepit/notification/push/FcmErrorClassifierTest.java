@@ -34,21 +34,12 @@ class FcmErrorClassifierTest {
 	}
 
 	@ParameterizedTest
-	@EnumSource(value = MessagingErrorCode.class, names = {"THIRD_PARTY_AUTH_ERROR"})
-	@DisplayName("APNs 인증 오류는 기기를 보존하는 영구 실패로 분류한다")
+	@EnumSource(value = MessagingErrorCode.class, names = {"THIRD_PARTY_AUTH_ERROR", "SENDER_ID_MISMATCH", "INVALID_ARGUMENT"})
+	@DisplayName("메시징 설정이나 인자 오류는 기기를 보존하는 영구 실패로 분류한다")
 	void classifiesPermanentMessagingErrors(MessagingErrorCode code) {
 		// 재시도 헤더가 있어도 영구 오류는 중단 결과로 유지한다.
 		assertThat(FcmErrorClassifier.classify(code, Map.of("Retry-After", "120"), NOW))
 				.isEqualTo(new PushSendResult.PermanentFailure(code.name()));
-	}
-
-	@ParameterizedTest
-	@EnumSource(value = MessagingErrorCode.class, names = {"SENDER_ID_MISMATCH", "INVALID_ARGUMENT"})
-	@DisplayName("토큰 문제일 수 있는 거절은 서비스가 정리 여부를 판단하도록 토큰 거절로 분류한다")
-	void classifiesTokenRejections(MessagingErrorCode code) {
-		// 재시도 헤더가 있어도 재시도하지 않는 토큰 거절로 분류한다.
-		assertThat(FcmErrorClassifier.classify(code, Map.of("Retry-After", "120"), NOW))
-				.isEqualTo(new PushSendResult.TokenRejected(code.name()));
 	}
 
 	@ParameterizedTest
