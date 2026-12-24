@@ -77,6 +77,7 @@ jobs:
           KEEPIT_ENV_AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
           KEEPIT_ENV_KAKAO_APP_ID: ${{ secrets.KAKAO_APP_ID }}
           KEEPIT_ENV_KAKAO_ADMIN_KEY: ${{ secrets.KAKAO_ADMIN_KEY }}
+          KEEPIT_ENV_FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           latest_ref=$(git ls-remote --exit-code origin refs/heads/develop)
           read -r latest_sha _ <<< "$latest_ref"

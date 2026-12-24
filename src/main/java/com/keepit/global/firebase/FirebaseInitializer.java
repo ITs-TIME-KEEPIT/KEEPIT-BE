@@ -5,8 +5,10 @@ import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,7 +22,12 @@ public class FirebaseInitializer {
 
 	private final ResourceLoader resourceLoader;
 
-	@Value("${firebase.service-account-file}")
+	// 서버는 키 JSON 전체를 환경변수로 받는다. 값이 있으면 파일 위치보다 우선한다.
+	@Value("${firebase.service-account:}")
+	private String serviceAccountJson;
+
+	// 로컬은 키 파일 위치(파일명, file:, classpath:)를 받는다.
+	@Value("${firebase.service-account-file:}")
 	private String serviceAccountFile;
 
 	private FirebaseApp initializedApp;
@@ -28,7 +35,7 @@ public class FirebaseInitializer {
 	@PostConstruct
 	public void initialize() {
 		// 키가 설정되지 않은 환경에서는 Firebase 초기화를 건너뛴다.
-		if (serviceAccountFile.isBlank()) {
+		if (serviceAccountJson.isBlank() && serviceAccountFile.isBlank()) {
 			log.info("Firebase 서비스 계정 키가 설정되지 않아 초기화를 건너뜀");
 			return;
 		}
@@ -50,20 +57,28 @@ public class FirebaseInitializer {
 	}
 
 	private FirebaseOptions loadOptions() throws IOException {
-		// 기존 로컬 파일명은 클래스패스에서 읽고 file:과 classpath: 경로는 그대로 사용한다.
-		String location = serviceAccountFile;
-		if (!location.startsWith("file:") && !location.startsWith(ResourceLoader.CLASSPATH_URL_PREFIX)) {
-			location = ResourceLoader.CLASSPATH_URL_PREFIX + location;
-		}
-
 		// 서비스 계정 키만 받아들이고 발송 연결과 응답 대기 시간에 상한을 둔다.
-		try (InputStream serviceAccount = resourceLoader.getResource(location).getInputStream()) {
+		try (InputStream serviceAccount = openServiceAccount()) {
 			return FirebaseOptions.builder()
 					.setCredentials(ServiceAccountCredentials.fromStream(serviceAccount))
 					.setConnectTimeout(3000)
 					.setReadTimeout(5000)
 					.build();
 		}
+	}
+
+	private InputStream openServiceAccount() throws IOException {
+		// JSON이 설정돼 있으면 파일 위치는 보지 않아, 잘못된 JSON이 이전 파일 키로 가려지지 않게 한다.
+		if (!serviceAccountJson.isBlank()) {
+			return new ByteArrayInputStream(serviceAccountJson.getBytes(StandardCharsets.UTF_8));
+		}
+
+		// 기존 로컬 파일명은 클래스패스에서 읽고 file:과 classpath: 경로는 그대로 사용한다.
+		String location = serviceAccountFile;
+		if (!location.startsWith("file:") && !location.startsWith(ResourceLoader.CLASSPATH_URL_PREFIX)) {
+			location = ResourceLoader.CLASSPATH_URL_PREFIX + location;
+		}
+		return resourceLoader.getResource(location).getInputStream();
 	}
 
 	@PreDestroy

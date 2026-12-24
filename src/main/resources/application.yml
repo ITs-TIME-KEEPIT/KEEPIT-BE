@@ -58,6 +58,8 @@ management:
       exposure:
         include: health
 
-# Firebase 서비스 계정 키는 classpath 기준 파일 이름으로 받는다.
+# Firebase 서비스 계정 키. 서버는 키 JSON 전체(FIREBASE_SERVICE_ACCOUNT)를, 로컬은 파일 위치(FIREBASE_SERVICE_ACCOUNT_FILE)를 쓴다.
+# 둘 다 비면 푸시만 꺼지고, JSON이 있으면 파일 위치보다 우선한다.
 firebase:
+  service-account: ${FIREBASE_SERVICE_ACCOUNT:}
   service-account-file: ${FIREBASE_SERVICE_ACCOUNT_FILE:}
