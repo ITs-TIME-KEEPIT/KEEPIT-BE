@@ -21,6 +21,7 @@ import com.keepit.holiday.PublicHolidayCalendar;
 import com.keepit.holiday.entity.Holiday;
 import com.keepit.holiday.repository.HolidayRepository;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
@@ -85,6 +86,8 @@ class RentalServiceTest {
 	private RentalPhotoRepository rentalPhotoRepository;
 	@Mock
 	private ImageFileStorage imageFileStorage;
+	@Mock
+	private NotificationService notificationService;
 
 	private RentalService rentalService;
 	private User owner;
@@ -129,7 +132,7 @@ class RentalServiceTest {
 		return new RentalService(rentalRepository, statusLogRepository, supportRepository,
 				rentalPhotoRepository, new RentalSchedulePolicy(),
 				new HolidayDeliveryNoticePolicy(holidayRepository), clock, imageFileStorage,
-				new PublicHolidayCalendar());
+				new PublicHolidayCalendar(), notificationService);
 	}
 
 	private static User user(Long id) {

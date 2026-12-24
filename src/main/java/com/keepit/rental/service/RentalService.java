@@ -3,6 +3,8 @@ package com.keepit.rental.service;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.notification.entity.NotificationType;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
@@ -66,6 +68,7 @@ public class RentalService {
 	private final Clock clock;
 	private final ImageFileStorage imageFileStorage;
 	private final PublicHolidayCalendar holidayCalendar;
+	private final NotificationService notificationService;
 
 	/** 대여 가능 일정. from·to를 안 주면 오늘부터 60일. 오늘 이전은 보여주지 않는다. */
 	public RentalAvailabilityResponse getAvailability(Long clothingId, LocalDate from, LocalDate to) {
@@ -141,6 +144,9 @@ public class RentalService {
 		Rental rental = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
 		rentalRepository.save(rental);
 		statusLogRepository.save(rental.createdLog());
+
+		// 신청 이력과 함께 옷 주인에게 도착 알림을 저장한다.
+		notificationService.notifyRental(rental.getOwner(), rental, NotificationType.REQUEST_ARRIVED);
 		return rental.getId();
 	}
 
@@ -177,7 +183,7 @@ public class RentalService {
 		List<RentalStatusLog> logs = new ArrayList<>();
 		logs.add(rental.accept(LocalDateTime.now(clock)));
 
-		List<Long> invalidatedIds = new ArrayList<>();
+		List<Rental> invalidatedRentals = new ArrayList<>();
 		for (Rental other : rentalRepository.findAllByClothingIdAndStatusIn(clothingId,
 				EnumSet.of(RentalStatus.REQUESTED))) {
 			if (other.getId().equals(rental.getId())) {
@@ -186,11 +192,17 @@ public class RentalService {
 			if (schedulePolicy.conflicts(rental.getPeriod(), rental.getTradeMethod(),
 					other.getPeriod(), other.getTradeMethod())) {
 				logs.add(other.invalidate());
-				invalidatedIds.add(other.getId());
+				invalidatedRentals.add(other);
 			}
 		}
 		statusLogRepository.saveAll(logs);
-		return new RentalAcceptResult(rental.getId(), invalidatedIds);
+
+		// 수락한 대여자에게 알리고 무효화된 신청마다 해당 대여자와 신청 ID를 사용한다.
+		notificationService.notifyRental(rental.getBorrower(), rental, NotificationType.ACCEPTED);
+		for (Rental invalidated : invalidatedRentals) {
+			notificationService.notifyRental(invalidated.getBorrower(), invalidated, NotificationType.INVALIDATED);
+		}
+		return new RentalAcceptResult(rental.getId(), invalidatedRentals.stream().map(Rental::getId).toList());
 	}
 
 	/** 옷 주인이 사유를 골라 거절한다. 같은 옷의 수락과 겹치지 않게 수락과 같은 순서로 잠근다. */
@@ -201,6 +213,9 @@ public class RentalService {
 			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 		}
 		statusLogRepository.save(rental.reject(reason, reasonDetail));
+
+		// 신청을 거절한 이력과 함께 신청자에게 거절 알림을 저장한다.
+		notificationService.notifyRental(rental.getBorrower(), rental, NotificationType.REJECTED);
 	}
 
 	/**
@@ -213,6 +228,10 @@ public class RentalService {
 		Rental rental = lockClothingAndGetRental(rentalId);
 		ActorType actorType = actorTypeOf(rental, userId);
 		statusLogRepository.save(rental.cancel(actorType, reason));
+
+		// 취소한 역할을 기준으로 거래 상대방에게만 알린다.
+		User recipient = actorType == ActorType.BORROWER ? rental.getOwner() : rental.getBorrower();
+		notificationService.notifyRental(recipient, rental, NotificationType.CANCELED);
 	}
 
 	/** 옷 주인이 옷을 넘겼다고 표시한다 (TRD-510). 전달 직전 사진(전면·후면·라벨)이 있어야 한다. */

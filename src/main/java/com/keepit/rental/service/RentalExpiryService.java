@@ -1,5 +1,7 @@
 package com.keepit.rental.service;
 
+import com.keepit.notification.entity.NotificationType;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.entity.Rental;
 import com.keepit.rental.entity.RentalStatus;
 import com.keepit.rental.repository.RentalRepository;
@@ -46,14 +48,17 @@ public class RentalExpiryService {
 	private final RentalSupportRepository supportRepository;
 	private final TransactionTemplate transactionTemplate;
 	private final Clock clock;
+	private final NotificationService notificationService;
 
 	@Autowired
 	public RentalExpiryService(RentalRepository rentalRepository, RentalStatusLogRepository statusLogRepository,
-			RentalSupportRepository supportRepository, PlatformTransactionManager transactionManager, Clock clock) {
+			RentalSupportRepository supportRepository, PlatformTransactionManager transactionManager, Clock clock,
+			NotificationService notificationService) {
 		this.rentalRepository = rentalRepository;
 		this.statusLogRepository = statusLogRepository;
 		this.supportRepository = supportRepository;
 		this.clock = clock;
+		this.notificationService = notificationService;
 
 		// 잠금을 기다린 뒤 최신 커밋을 보고 판단해야 하므로, 수락·취소와 같은 격리 수준을 쓴다.
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -107,6 +112,9 @@ public class RentalExpiryService {
 
 		// 상태 변경은 엔티티에 맡기고(원칙 1), 돌려받은 이력만 저장한다.
 		statusLogRepository.save(rental.expire());
+
+		// 잠금 아래 실제로 만료한 신청만 대여자에게 알린다.
+		notificationService.notifyRental(rental.getBorrower(), rental, NotificationType.EXPIRED);
 		return true;
 	}
 
