@@ -29,7 +29,7 @@ class PushDeliveryMigrationTest {
 	private static JdbcTemplate jdbc;
 
 	@BeforeAll
-	static void migrateToV13() {
+	static void migrateToV12() {
 		// 전용 MySQL 스키마를 V11까지 올려 기존 운영 스키마에서 업그레이드하는 상황을 재현한다.
 		var dataSource = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
 		Flyway.configure().dataSource(dataSource).target("11").load().migrate();
@@ -51,9 +51,9 @@ class PushDeliveryMigrationTest {
 				       (6, 1, 'REQUEST_ARRIVED', NOW(6), NOW(6))
 				""");
 
-		// V13까지 적용하고 이후 마이그레이션은 섞지 않는다. 신고의 V12가 머지되면 여기서 함께 적용된다.
-		var migration = Flyway.configure().dataSource(dataSource).target("13").load().migrate();
-		assertThat(migration.targetSchemaVersion).as("V13 적용 버전").isEqualTo("13");
+		// V12까지 적용하고 이후 마이그레이션(신고의 V13 등)은 섞지 않는다.
+		var migration = Flyway.configure().dataSource(dataSource).target("12").load().migrate();
+		assertThat(migration.targetSchemaVersion).as("V12 적용 버전").isEqualTo("12");
 	}
 
 	@Test
