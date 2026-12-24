@@ -75,7 +75,7 @@ public class PushDeviceService {
 		}
 
 		// 발송 중인 기기는 기다리지 않고 건너뛰어 등록 요청이 FCM 응답을 기다리지 않게 하고, 다음 등록 때 다시 정리한다.
-		List<Long> lockedIds = pushDeviceRepository.lockIdsForUpdateSkippingLocked(
+		List<Long> lockedIds = pushDeviceRepository.lockOwnedIdsForUpdateSkippingLocked(userId,
 				deviceIds.subList(MAX_DEVICES_PER_USER, deviceIds.size()));
 		if (!lockedIds.isEmpty()) {
 			pushDeviceRepository.deleteAllByIdIn(lockedIds);

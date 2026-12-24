@@ -72,13 +72,15 @@ public interface PushDeviceRepository extends JpaRepository<PushDevice, Long> {
 	List<Long> findIdsByUserIdNewestFirst(@Param("userId") Long userId);
 
 	// 정리 대상 기기를 ID 순으로 배타 잠금하되, 발송 중이라 잠긴 기기는 기다리지 않고 건너뛴다.
+	// 후보를 읽은 뒤 다른 회원이 같은 토큰을 등록해 소유자가 바뀐 기기는 잠금 시점의 소유자 조건으로 제외한다.
 	@Query(value = """
 			SELECT id FROM push_devices
-			WHERE id IN (:deviceIds)
+			WHERE id IN (:deviceIds) AND user_id = :userId
 			ORDER BY id
 			FOR UPDATE SKIP LOCKED
 			""", nativeQuery = true)
-	List<Long> lockIdsForUpdateSkippingLocked(@Param("deviceIds") Collection<Long> deviceIds);
+	List<Long> lockOwnedIdsForUpdateSkippingLocked(@Param("userId") Long userId,
+			@Param("deviceIds") Collection<Long> deviceIds);
 
 	// 여러 기기를 한 번에 지우고 그 기기의 작업은 DB의 연쇄 삭제에 맡긴다.
 	@Modifying
