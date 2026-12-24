@@ -10,6 +10,7 @@ import com.keepit.notification.push.PushSender;
 import com.keepit.notification.repository.PushDeliveryTaskRepository;
 import com.keepit.notification.repository.PushDeviceRepository;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -19,6 +20,7 @@ import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -34,12 +36,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class PushDeliveryService {
 
+	// 이 시간 안에 발송 성공이 있으면 키·프로젝트·메시지 형식이 정상이라고 보고 토큰 거절을 기기 문제로 판단한다.
+	static final Duration TOKEN_CLEANUP_PROOF_WINDOW = Duration.ofHours(24);
+
 	private final PushDeviceRepository pushDeviceRepository;
 	private final PushDeliveryTaskRepository taskRepository;
 	private final PushSender pushSender;
 	private final Clock clock;
 	private final Executor pushDeliveryExecutor;
 	private final TransactionTemplate taskTransaction;
+	// 서버 재시작 뒤에는 성공 기록이 없어 첫 성공 전까지 토큰 거절로 기기를 지우지 않는다.
+	private final AtomicReference<Instant> lastSentAt = new AtomicReference<>();
 
 	public PushDeliveryService(PushDeviceRepository pushDeviceRepository, PushDeliveryTaskRepository taskRepository,
 			PushSender pushSender, PlatformTransactionManager transactionManager, Clock clock,
@@ -166,23 +173,27 @@ public class PushDeliveryService {
 	private boolean applyResult(PushDeliveryTask task, PushDevice device, PushSendResult result) {
 		// 성공은 작업만 지우고, 명시적인 등록 해제는 해당 기기와 그 작업을 지운다.
 		if (result instanceof PushSendResult.Sent) {
+			lastSentAt.set(clock.instant());
 			taskRepository.delete(task);
 			return false;
 		}
 		if (result instanceof PushSendResult.Unregistered) {
-			// 공유 잠금을 배타 잠금으로 올릴 수 있을 때만 기기를 지운다. 대기 중인 계정 전환 등과 서로
-			// 기다리는 교착을 피하려고, 잡지 못하면 현재 작업만 지우고 기기는 다음 발송에서 다시 정리한다.
-			if (pushDeviceRepository.lockIdForUpdateSkippingLocked(device.getId()).isPresent()) {
-				pushDeviceRepository.deleteDeviceById(device.getId());
-			} else {
-				taskRepository.delete(task);
-			}
+			deleteDeviceOrTask(task, device);
+			return false;
+		}
+
+		// 토큰 거절은 최근 성공이 있어 서버 설정이 정상일 때만 기기 문제로 보고 정리한다.
+		if (result instanceof PushSendResult.TokenRejected && isServerSetupProven()) {
+			deleteDeviceOrTask(task, device);
 			return false;
 		}
 
 		// 실패 시각은 주기 시작 시각이 아니라 실제 발송 결과를 받은 시각으로 잡는다.
 		LocalDateTime failedAt = localTime(clock.instant());
-		if (result instanceof PushSendResult.PermanentFailure failure) {
+		if (result instanceof PushSendResult.TokenRejected rejected) {
+			// 서버 설정 오류일 수 있으므로 기기는 보존하고 해당 작업만 중단한다.
+			task.recordFailure(rejected.errorCode(), true, failedAt, null, 0);
+		} else if (result instanceof PushSendResult.PermanentFailure failure) {
 			task.recordFailure(failure.errorCode(), true, failedAt, null, 0);
 		} else {
 			PushSendResult.RetryableFailure failure = (PushSendResult.RetryableFailure) result;
@@ -190,6 +201,22 @@ public class PushDeliveryService {
 			task.recordFailure(failure.errorCode(), false, failedAt, retryAfter, ThreadLocalRandom.current().nextInt(16));
 		}
 		return task.getStoppedAt() != null;
+	}
+
+	private void deleteDeviceOrTask(PushDeliveryTask task, PushDevice device) {
+		// 공유 잠금을 배타 잠금으로 올릴 수 있을 때만 기기를 지운다. 대기 중인 계정 전환 등과 서로
+		// 기다리는 교착을 피하려고, 잡지 못하면 현재 작업만 지우고 기기는 다음 발송에서 다시 정리한다.
+		if (pushDeviceRepository.lockIdForUpdateSkippingLocked(device.getId()).isPresent()) {
+			pushDeviceRepository.deleteDeviceById(device.getId());
+		} else {
+			taskRepository.delete(task);
+		}
+	}
+
+	private boolean isServerSetupProven() {
+		// 마지막 성공이 증명 기간 안에 있을 때만 참이다.
+		Instant sentAt = lastSentAt.get();
+		return sentAt != null && !sentAt.isBefore(clock.instant().minus(TOKEN_CLEANUP_PROOF_WINDOW));
 	}
 
 	private LocalDateTime localTime(Instant instant) {

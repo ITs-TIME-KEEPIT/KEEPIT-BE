@@ -24,11 +24,11 @@ public final class FcmErrorClassifier {
 			return retryable("UNKNOWN", headers, now);
 		}
 
-		// 기기 정리는 FCM이 등록 해제를 명시한 경우에만 요청한다.
+		// 등록 해제는 바로 정리하고, 토큰 거절은 서비스가 서버 설정 정상 여부를 확인한 뒤 정리한다.
 		return switch (code) {
 			case UNREGISTERED -> new PushSendResult.Unregistered();
-			case THIRD_PARTY_AUTH_ERROR, SENDER_ID_MISMATCH, INVALID_ARGUMENT ->
-					new PushSendResult.PermanentFailure(code.name());
+			case SENDER_ID_MISMATCH, INVALID_ARGUMENT -> new PushSendResult.TokenRejected(code.name());
+			case THIRD_PARTY_AUTH_ERROR -> new PushSendResult.PermanentFailure(code.name());
 			case QUOTA_EXCEEDED, UNAVAILABLE, INTERNAL -> retryable(code.name(), headers, now);
 		};
 	}

@@ -2,6 +2,7 @@ package com.keepit.notification.repository;
 
 import com.keepit.notification.entity.PushDevice;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -61,6 +62,28 @@ public interface PushDeviceRepository extends JpaRepository<PushDevice, Long> {
 			FOR UPDATE SKIP LOCKED
 			""", nativeQuery = true)
 	Optional<Long> lockIdForUpdateSkippingLocked(@Param("deviceId") Long deviceId);
+
+	// 기기 상한 정리를 위해 회원의 기기 ID를 최근 등록 순으로 읽는다.
+	@Query(value = """
+			SELECT id FROM push_devices
+			WHERE user_id = :userId
+			ORDER BY last_registered_at DESC, id DESC
+			""", nativeQuery = true)
+	List<Long> findIdsByUserIdNewestFirst(@Param("userId") Long userId);
+
+	// 정리 대상 기기를 ID 순으로 배타 잠금하되, 발송 중이라 잠긴 기기는 기다리지 않고 건너뛴다.
+	@Query(value = """
+			SELECT id FROM push_devices
+			WHERE id IN (:deviceIds)
+			ORDER BY id
+			FOR UPDATE SKIP LOCKED
+			""", nativeQuery = true)
+	List<Long> lockIdsForUpdateSkippingLocked(@Param("deviceIds") Collection<Long> deviceIds);
+
+	// 여러 기기를 한 번에 지우고 그 기기의 작업은 DB의 연쇄 삭제에 맡긴다.
+	@Modifying
+	@Query("delete from PushDevice d where d.id in :deviceIds")
+	void deleteAllByIdIn(@Param("deviceIds") Collection<Long> deviceIds);
 
 	// 등록 해제된 한 기기만 벌크 삭제하고 그 기기의 작업은 DB의 연쇄 삭제에 맡긴다.
 	@Modifying
