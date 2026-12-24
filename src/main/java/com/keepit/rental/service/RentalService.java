@@ -3,6 +3,8 @@ package com.keepit.rental.service;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.ClothingStatus;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.notification.entity.NotificationType;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
@@ -35,6 +37,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -66,6 +69,7 @@ public class RentalService {
 	private final Clock clock;
 	private final ImageFileStorage imageFileStorage;
 	private final PublicHolidayCalendar holidayCalendar;
+	private final NotificationService notificationService;
 
 	/** 대여 가능 일정. from·to를 안 주면 오늘부터 60일. 오늘 이전은 보여주지 않는다. */
 	public RentalAvailabilityResponse getAvailability(Long clothingId, LocalDate from, LocalDate to) {
@@ -132,15 +136,20 @@ public class RentalService {
 		}
 
 		// 탈퇴와 잠금 순서를 맞추기 위해 신청 대상 옷을 먼저 잠근다.
-		supportRepository.findClothingForUpdate(clothingId)
+		Clothing lockedClothing = supportRepository.findClothingForUpdate(clothingId)
 				.orElseThrow(() -> new RentalException(RentalErrorCode.CLOTHING_NOT_FOUND));
-		// 신청자 행을 잠가 신청을 저장할 때까지 탈퇴가 끼어들지 못하게 한다.
-		lockAndCheckParticipants(List.of(borrowerId));
+		// 신청 저장과 주인 알림이 FK로 주인 행을 참조하므로 주인과 신청자를 ID 순으로 함께 잠가
+		// 수락(무효 대상 대여자까지 ID 순 잠금)과 순환 대기가 생기지 않게 한다. 탈퇴 검사는 신청자만 한다.
+		var userIdsToLock = new TreeSet<>(List.of(lockedClothing.getOwner().getId(), borrowerId));
+		lockAndCheckParticipants(List.copyOf(userIdsToLock), List.of(borrowerId));
 
 		// 비용 확인과 공유하는 검증을 통과한 신청만 최초 이력과 함께 저장한다.
 		Rental rental = buildValidatedRequest(borrowerId, clothingId, period, tradeMethod);
 		rentalRepository.save(rental);
 		statusLogRepository.save(rental.createdLog());
+
+		// 신청 이력과 함께 옷 주인에게 도착 알림을 저장한다.
+		notificationService.notifyRental(rental.getOwner(), rental, NotificationType.REQUEST_ARRIVED);
 		return rental.getId();
 	}
 
@@ -155,8 +164,8 @@ public class RentalService {
 	/**
 	 * 옷 주인이 수락한다.
 	 * 1) 옷 행을 잠그고 신청을 최신 상태로 읽는다({@link #lockClothingAndGetRental}).
-	 * 2) 잠근 뒤 수락된 예약과 겹치는지 다시 본다(신청 때 비어 있던 날이 그사이 찼을 수 있다).
-	 * 3) 이 예약과 함께 잡힐 수 없는 다른 신청은 무효(INVALIDATED)로 만든다.
+	 * 2) 겹치는 신청을 찾아 주인과 수락·무효 대상 대여자의 회원 행을 ID 순으로 잠근다.
+	 * 3) 수락된 예약과 겹치는지 다시 확인하고 수락과 무효 처리를 진행한다.
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public RentalAcceptResult accept(Long ownerId, Long rentalId) {
@@ -166,31 +175,42 @@ public class RentalService {
 			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 		}
 
-		// 수락이나 다른 신청의 무효 처리 전에 두 참여자의 최신 상태를 잠금 안에서 확인한다.
-		lockAndCheckParticipants(List.of(ownerId, rental.getBorrower().getId()));
+		// 옷 잠금으로 같은 옷의 신청 상태가 바뀌지 않으므로 무효 대상을 먼저 확정한다.
 		Long clothingId = rental.getClothing().getId();
+		List<Rental> invalidatedRentals = rentalRepository.findAllByClothingIdAndStatusIn(clothingId,
+						EnumSet.of(RentalStatus.REQUESTED)).stream()
+				.filter(other -> !other.getId().equals(rental.getId()))
+				.filter(other -> schedulePolicy.conflicts(rental.getPeriod(), rental.getTradeMethod(),
+						other.getPeriod(), other.getTradeMethod()))
+				.toList();
 
+		// 신청 갱신과 알림 저장이 참조하는 회원을 한 번에 ID 순으로 잠가 수락 간 교착을 막는다.
+		List<Long> participantIds = List.of(ownerId, rental.getBorrower().getId());
+		var userIdsToLock = new TreeSet<>(participantIds);
+		for (Rental invalidated : invalidatedRentals) {
+			userIdsToLock.add(invalidated.getBorrower().getId());
+		}
+		lockAndCheckParticipants(List.copyOf(userIdsToLock), participantIds);
+
+		// 신청이 들어온 뒤 같은 기간에 다른 예약이 잡혔는지 다시 확인한다.
 		if (schedulePolicy.isReserved(rental.getPeriod(), rental.getTradeMethod(), findReservations(clothingId))) {
 			throw new RentalException(RentalErrorCode.RENTAL_PERIOD_ALREADY_RESERVED);
 		}
 
+		// 수락 후 미리 찾은 신청을 무효화하고 상태 변경 이력을 함께 저장한다.
 		List<RentalStatusLog> logs = new ArrayList<>();
 		logs.add(rental.accept(LocalDateTime.now(clock)));
-
-		List<Long> invalidatedIds = new ArrayList<>();
-		for (Rental other : rentalRepository.findAllByClothingIdAndStatusIn(clothingId,
-				EnumSet.of(RentalStatus.REQUESTED))) {
-			if (other.getId().equals(rental.getId())) {
-				continue;
-			}
-			if (schedulePolicy.conflicts(rental.getPeriod(), rental.getTradeMethod(),
-					other.getPeriod(), other.getTradeMethod())) {
-				logs.add(other.invalidate());
-				invalidatedIds.add(other.getId());
-			}
+		for (Rental invalidated : invalidatedRentals) {
+			logs.add(invalidated.invalidate());
 		}
 		statusLogRepository.saveAll(logs);
-		return new RentalAcceptResult(rental.getId(), invalidatedIds);
+
+		// 수락한 대여자에게 알리고 무효화된 신청마다 해당 대여자와 신청 ID를 사용한다.
+		notificationService.notifyRental(rental.getBorrower(), rental, NotificationType.ACCEPTED);
+		for (Rental invalidated : invalidatedRentals) {
+			notificationService.notifyRental(invalidated.getBorrower(), invalidated, NotificationType.INVALIDATED);
+		}
+		return new RentalAcceptResult(rental.getId(), invalidatedRentals.stream().map(Rental::getId).toList());
 	}
 
 	/** 옷 주인이 사유를 골라 거절한다. 같은 옷의 수락과 겹치지 않게 수락과 같은 순서로 잠근다. */
@@ -201,6 +221,9 @@ public class RentalService {
 			throw new RentalException(RentalErrorCode.RENTAL_ACCESS_DENIED);
 		}
 		statusLogRepository.save(rental.reject(reason, reasonDetail));
+
+		// 신청을 거절한 이력과 함께 신청자에게 거절 알림을 저장한다.
+		notificationService.notifyRental(rental.getBorrower(), rental, NotificationType.REJECTED);
 	}
 
 	/**
@@ -213,6 +236,10 @@ public class RentalService {
 		Rental rental = lockClothingAndGetRental(rentalId);
 		ActorType actorType = actorTypeOf(rental, userId);
 		statusLogRepository.save(rental.cancel(actorType, reason));
+
+		// 취소한 역할을 기준으로 거래 상대방에게만 알린다.
+		User recipient = actorType == ActorType.BORROWER ? rental.getOwner() : rental.getBorrower();
+		notificationService.notifyRental(recipient, rental, NotificationType.CANCELED);
 	}
 
 	/** 옷 주인이 옷을 넘겼다고 표시한다 (TRD-510). 전달 직전 사진(전면·후면·라벨)이 있어야 한다. */
@@ -310,15 +337,15 @@ public class RentalService {
 		}
 	}
 
-	private void lockAndCheckParticipants(List<Long> userIds) {
-		// 거래를 변경하는 동안 탈퇴할 수 없도록 참여자 행을 ID 순으로 잠근다.
-		Map<Long, UserStatus> statuses = supportRepository.lockUserStatuses(userIds);
-		// 요청한 회원이 한 명이라도 없으면 거래 참여자를 확인할 수 없다.
-		if (!statuses.keySet().containsAll(userIds)) {
+	private void lockAndCheckParticipants(List<Long> userIdsToLock, List<Long> participantIds) {
+		// 거래에 필요한 회원 행을 단일 쿼리로 ID 순으로 잠그고 최신 상태를 읽는다.
+		Map<Long, UserStatus> statuses = supportRepository.lockUserStatuses(userIdsToLock);
+		// 거래 당사자가 한 명이라도 없으면 진행할 수 없다.
+		if (!statuses.keySet().containsAll(participantIds)) {
 			throw new RentalException(RentalErrorCode.USER_NOT_FOUND);
 		}
-		// 탈퇴한 쪽을 밝히지 않고 신청과 수락을 모두 거절한다.
-		if (statuses.containsValue(UserStatus.DELETED)) {
+		// 수락 때 무효 대상 대여자, 신청 때 옷 주인처럼 잠그기만 하는 회원의 탈퇴는 거래를 막지 않으므로 당사자만 확인한다.
+		if (participantIds.stream().anyMatch(id -> statuses.get(id) == UserStatus.DELETED)) {
 			throw new RentalException(RentalErrorCode.RENTAL_PARTICIPANT_DELETED);
 		}
 	}

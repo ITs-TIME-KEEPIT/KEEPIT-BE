@@ -5,6 +5,7 @@ import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.global.exception.BaseException;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.global.security.jwt.JwtTokenProvider;
+import com.keepit.notification.repository.PushDeviceRepository;
 import com.keepit.user.entity.RefreshToken;
 import com.keepit.user.entity.User;
 import com.keepit.user.entity.UserStatus;
@@ -28,6 +29,7 @@ public class LoginTokenService {
 	private final JwtTokenProvider jwt;
 	private final RefreshTokenRepository refreshTokens;
 	private final UserRepository users;
+	private final PushDeviceRepository pushDeviceRepository;
 	private final Clock clock;
 
 	public record Tokens(String accessToken, String refreshToken) {}
@@ -78,6 +80,9 @@ public class LoginTokenService {
 		if (refreshTokens.deleteSessionByUserIdAndId(userId, sessionId) == 0) {
 			throw new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST);
 		}
+
+		// 세션 종료가 확인된 회원의 기기를 지워 로그아웃 뒤 발송 대상에서 제외한다.
+		pushDeviceRepository.deleteAllByUserId(userId);
 	}
 
 	private Tokens issue(User user, RefreshToken session) {

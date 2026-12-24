@@ -8,6 +8,7 @@ import com.keepit.global.oauth.kakao.KakaoOAuthClient;
 import com.keepit.global.oauth.kakao.KakaoUnlinkResult;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.service.FileDeletionService;
+import com.keepit.notification.repository.PushDeviceRepository;
 import com.keepit.rental.repository.RentalRepository;
 import com.keepit.rental.service.UserRentalCleanupService;
 import com.keepit.user.dto.UserDeleteRequest;
@@ -44,6 +45,7 @@ public class UserDeleteService {
 	private final UserDeleteReasonRecordRepository userDeleteReasonRecordRepository;
 	private final FileDeletionService fileDeletionService;
 	private final RefreshTokenRepository refreshTokenRepository;
+	private final PushDeviceRepository pushDeviceRepository;
 	private final KakaoOAuthClient kakaoOAuthClient;
 	private final Clock clock;
 
@@ -100,6 +102,13 @@ public class UserDeleteService {
 	}
 
 	private User lockMemberAndEndSession(Long userId, Long sessionId) {
+		// 대기 신청 종료 알림이 FK로 상대 회원 행을 참조하므로 탈퇴자와 상대 회원을 ID 순으로 함께 잠가
+		// 같은 회원들을 ID 순으로 잠그는 대여 신청·수락과 순환 대기가 생기지 않게 한다.
+		// 옷 행을 먼저 잠갔으므로 이 상대 회원 목록은 잠금 뒤에 바뀌지 않는다.
+		TreeSet<Long> userIdsToLock = new TreeSet<>(rentalRepository.findPendingCounterpartIds(userId));
+		userIdsToLock.add(userId);
+		userRepository.lockIdsInOrder(userIdsToLock);
+
 		// 로그아웃·재로그인과 같은 회원 행을 잠가 세션 교체와 탈퇴를 직렬화한다.
 		User user = userRepository.lockById(userId)
 				.orElseThrow(() -> new BaseException(ErrorResponseCode.UNAUTHORIZED_REQUEST));
@@ -137,6 +146,8 @@ public class UserDeleteService {
 		userRentalCleanupService.closePendingRequests(userId, now);
 		// 거래 이력이 없는 옷과 쓰이지 않는 이미지를 정리하고 삭제할 파일 키를 모은다.
 		List<String> keys = new ArrayList<>(userClothingCleanupService.cleanUp(userId));
+		// 카카오 연결 해제에 실패하면 기기와 발송 작업도 복원되도록 같은 트랜잭션에서 지운다.
+		pushDeviceRepository.deleteAllByUserId(userId);
 		// 상대 회원의 알림은 보존하고 탈퇴 회원이 받은 알림만 삭제한다.
 		userRepository.deleteReceivedNotifications(userId);
 

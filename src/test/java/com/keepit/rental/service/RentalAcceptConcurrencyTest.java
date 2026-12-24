@@ -60,6 +60,10 @@ class RentalAcceptConcurrencyTest {
 
 	@AfterEach
 	void cleanUp() {
+		// 작업과 기기, 신청·수락 알림을 먼저 지워 대여와 회원의 외래 키를 정리한다.
+		jdbcTemplate.update("delete from push_delivery_tasks");
+		jdbcTemplate.update("delete from push_devices");
+		jdbcTemplate.update("delete from notifications");
 		jdbcTemplate.update("delete from rental_status_logs");
 		jdbcTemplate.update("delete from rentals");
 		jdbcTemplate.update("delete from clothes");

@@ -21,6 +21,7 @@ import com.keepit.holiday.PublicHolidayCalendar;
 import com.keepit.holiday.entity.Holiday;
 import com.keepit.holiday.repository.HolidayRepository;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
@@ -85,6 +86,8 @@ class RentalServiceTest {
 	private RentalPhotoRepository rentalPhotoRepository;
 	@Mock
 	private ImageFileStorage imageFileStorage;
+	@Mock
+	private NotificationService notificationService;
 
 	private RentalService rentalService;
 	private User owner;
@@ -129,7 +132,7 @@ class RentalServiceTest {
 		return new RentalService(rentalRepository, statusLogRepository, supportRepository,
 				rentalPhotoRepository, new RentalSchedulePolicy(),
 				new HolidayDeliveryNoticePolicy(holidayRepository), clock, imageFileStorage,
-				new PublicHolidayCalendar());
+				new PublicHolidayCalendar(), notificationService);
 	}
 
 	private static User user(Long id) {
@@ -171,21 +174,31 @@ class RentalServiceTest {
 	@Nested
 	class 신청 {
 
-		@Test
-		void 옷을_잠근_뒤_신청자만_잠그고_신청을_저장한다() {
+		@ParameterizedTest
+		@CsvSource({"1, 1, 2", "4, 2, 4"})
+		void 옷을_잠근_뒤_주인과_신청자를_ID_순으로_함께_잠그고_신청자만_검사한다(
+				Long ownerId, Long firstId, Long secondId) {
+			// 주인 ID가 신청자 ID보다 작거나 커도 주인의 탈퇴 상태로 신청을 막지 않는다.
+			ReflectionTestUtils.setField(owner, "id", ownerId);
+			List<Long> orderedIds = List.of(firstId, secondId);
+			when(supportRepository.lockUserStatuses(orderedIds))
+					.thenReturn(Map.of(ownerId, UserStatus.DELETED, borrower.getId(), UserStatus.ACTIVE));
+
 			rentalService.request(2L, CLOTHING_ID, period(20, 22), TradeMethod.DIRECT, true);
 
-			// 옷과 신청자의 잠금을 모두 얻어야 탈퇴와 신청이 엇갈리지 않는다.
+			// 신청 저장 전에 두 회원을 한 번에 잠가 수락과 잠금 순서를 맞춘다.
 			InOrder order = inOrder(supportRepository, rentalRepository);
 			order.verify(supportRepository).findClothingForUpdate(CLOTHING_ID);
-			order.verify(supportRepository).lockUserStatuses(List.of(2L));
+			order.verify(supportRepository).lockUserStatuses(orderedIds);
 			order.verify(rentalRepository).save(any(Rental.class));
+			verify(supportRepository).lockUserStatuses(any());
 		}
 
 		@Test
 		void 신청자_엔티티가_활성이어도_잠금_조회에서_탈퇴했으면_신청을_저장하지_않는다() {
 			// 캐시된 회원과 잠근 행의 상태가 다른 상황을 재현한다.
-			when(supportRepository.lockUserStatuses(List.of(2L))).thenReturn(Map.of(2L, UserStatus.DELETED));
+			when(supportRepository.lockUserStatuses(any()))
+					.thenReturn(Map.of(1L, UserStatus.ACTIVE, 2L, UserStatus.DELETED));
 
 			assertThatThrownBy(() -> rentalService.request(2L, CLOTHING_ID, period(20, 22), TradeMethod.DIRECT, true))
 					.isInstanceOfSatisfying(RentalException.class, e ->
@@ -341,8 +354,9 @@ class RentalServiceTest {
 			Rental overlapping = requested(2L, otherBorrower, period(20, 22), TradeMethod.DIRECT);
 			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
 			givenPendingRequests(target, overlapping);
-			when(supportRepository.lockUserStatuses(List.of(1L, 2L)))
-					.thenReturn(Map.of(deletedId, UserStatus.DELETED, 3L - deletedId, UserStatus.ACTIVE));
+			when(supportRepository.lockUserStatuses(List.of(1L, 2L, 3L)))
+					.thenReturn(Map.of(deletedId, UserStatus.DELETED, 3L - deletedId, UserStatus.ACTIVE,
+							3L, UserStatus.ACTIVE));
 
 			assertThatThrownBy(() -> rentalService.accept(1L, 1L))
 					.isInstanceOfSatisfying(RentalException.class, e -> {
@@ -378,6 +392,10 @@ class RentalServiceTest {
 			Rental farAway = requested(4L, otherBorrower, period(26, 27), TradeMethod.DIRECT);
 			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
 			givenPendingRequests(target, overlapping, tooClose, farAway);
+
+			// 무효 대상 대여자가 여러 건을 신청했어도 한 번만 잠그고, 탈퇴 상태여도 수락한다.
+			when(supportRepository.lockUserStatuses(List.of(1L, 2L, 3L)))
+					.thenReturn(Map.of(1L, UserStatus.ACTIVE, 2L, UserStatus.ACTIVE, 3L, UserStatus.DELETED));
 
 			RentalAcceptResult result = rentalService.accept(1L, 1L);
 

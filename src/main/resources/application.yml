@@ -41,6 +41,9 @@ kakao:
 # 커밋 직후 처리하지 못한 파일과 재시도 시각이 지난 작업을 10분마다 확인한다.
 keepit.image.file-deletion-retry-cron: "0 */10 * * * *"
 
+# 첫 발송을 놓쳤거나 재시도 시각이 된 푸시 작업을 매분 다시 확인한다.
+keepit.notification.push-retry-cron: "0 * * * * *"
+
 springdoc:
   api-docs:
     path: /v3/api-docs
@@ -54,3 +57,7 @@ management:
     web:
       exposure:
         include: health
+
+# Firebase 서비스 계정 키는 classpath 기준 파일 이름으로 받는다.
+firebase:
+  service-account-file: ${FIREBASE_SERVICE_ACCOUNT_FILE:}

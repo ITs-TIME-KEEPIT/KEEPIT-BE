@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.entity.ActorType;
 import com.keepit.rental.entity.Rental;
 import com.keepit.rental.entity.RentalPeriod;
@@ -54,9 +55,10 @@ class RentalExpiryServiceTest {
 	private final RentalStatusLogRepository statusLogRepository = mock(RentalStatusLogRepository.class);
 	private final RentalSupportRepository supportRepository = mock(RentalSupportRepository.class);
 	private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+	private final NotificationService notificationService = mock(NotificationService.class);
 	private final Clock clock = Clock.fixed(NOW.atZone(SEOUL).toInstant(), SEOUL);
 	private final RentalExpiryService service = new RentalExpiryService(
-			rentalRepository, statusLogRepository, supportRepository, transactionManager, clock);
+			rentalRepository, statusLogRepository, supportRepository, transactionManager, clock, notificationService);
 
 	private Clothing clothing;
 	private User borrower;

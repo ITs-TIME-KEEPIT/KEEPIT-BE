@@ -3,6 +3,7 @@ package com.keepit.global.swagger;
 import com.keepit.auth.exception.AuthErrorCode;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.exception.ImageErrorCode;
+import com.keepit.notification.exception.NotificationErrorCode;
 import com.keepit.rental.exception.RentalErrorCode;
 import com.keepit.user.exception.UserErrorCode;
 import java.lang.annotation.ElementType;
@@ -29,6 +30,9 @@ public @interface ApiErrorCodes {
 
 	// 대여 신청과 수락에서 확인한 참여자 상태 오류를 문서에 포함한다.
 	RentalErrorCode[] rental() default {};
+
+	// 푸시 기기 등록 오류를 코드별 응답 예시에 포함한다.
+	NotificationErrorCode[] notification() default {};
 
 	// 같은 오류 코드라도 API마다 발생 상황과 앱의 다음 동작을 다르게 안내할 수 있다.
 	Detail[] details() default {};

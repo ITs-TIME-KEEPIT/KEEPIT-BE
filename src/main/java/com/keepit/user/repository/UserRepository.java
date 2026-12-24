@@ -5,6 +5,8 @@ import com.keepit.user.entity.UserRole;
 import com.keepit.user.entity.UserStatus;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -22,6 +24,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
 			ON DUPLICATE KEY UPDATE id = id
 			""", nativeQuery = true)
 	void ensureUserAndLock(@Param("kakaoId") String kakaoId);
+
+	// 여러 회원 행을 ID 순으로 잠가, 같은 회원들을 잠그는 대여 신청·수락과 잠금 순서를 맞춘다.
+	@Query(value = "SELECT id FROM users WHERE id IN (:ids) ORDER BY id ASC FOR UPDATE", nativeQuery = true)
+	List<Long> lockIdsInOrder(@Param("ids") Collection<Long> ids);
 
 	// 회원 행에 쓰기 잠금을 걸어 프로필 변경과 탈퇴가 같은 회원의 상태를 순차적으로 확인하도록 한다.
 	@Lock(LockModeType.PESSIMISTIC_WRITE)

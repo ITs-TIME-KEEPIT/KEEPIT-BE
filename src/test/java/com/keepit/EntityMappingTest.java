@@ -19,6 +19,8 @@ import com.keepit.global.config.JpaConfig;
 import com.keepit.holiday.entity.Holiday;
 import com.keepit.notification.entity.Notification;
 import com.keepit.notification.entity.NotificationType;
+import com.keepit.notification.entity.PushDeliveryTask;
+import com.keepit.notification.entity.PushDevice;
 import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.ActorType;
 import com.keepit.rental.entity.Rental;
@@ -225,6 +227,39 @@ class EntityMappingTest {
 				FROM FileDeletionTask t WHERE t.id = :id
 				""", Object[].class).setParameter("id", id).getSingleResult();
 		assertThat(saved).containsExactly("profile/A.jpg", 5, nextAttemptAt, stoppedAt, NOW, stoppedAt.plusSeconds(1));
+	}
+
+	@Test
+	@DisplayName("푸시 기기와 발송 작업의 연관관계와 초기 상태를 저장하고 조회한다")
+	void mapsPushDeviceAndDeliveryTask() {
+		// 실제 스키마에 2048자 ASCII 토큰과 해당 기기로 보낼 알림의 발송 작업을 저장한다.
+		String token = "a".repeat(2047) + "Z";
+		LocalDateTime registeredAt = NOW.withNano(123_456_000);
+		LocalDateTime nextAttemptAt = registeredAt.plusSeconds(1);
+		Notification notification = em.persist(
+				Notification.builder().user(owner).rental(rental).type(NotificationType.REQUEST_ARRIVED).build());
+		PushDevice device = em.persist(PushDevice.create(owner, token, registeredAt));
+		PushDeliveryTask task = em.persistAndFlush(PushDeliveryTask.create(notification, device, nextAttemptAt));
+		em.clear();
+
+		// DB에서 다시 읽어 기기의 소유자와 등록 정보, 생성·수정 시각을 확인한다.
+		PushDevice foundDevice = em.find(PushDevice.class, device.getId());
+		assertThat(foundDevice.getUser().getId()).isEqualTo(owner.getId());
+		assertThat(foundDevice.getToken()).isEqualTo(token);
+		assertThat(foundDevice.getLastRegisteredAt()).isEqualTo(registeredAt);
+		assertThat(foundDevice.getCreatedAt()).isNotNull();
+		assertThat(foundDevice.getUpdatedAt()).isNotNull();
+
+		// 발송 작업은 알림과 기기를 참조하고, 아직 시도하지 않은 상태로 저장되어야 한다.
+		PushDeliveryTask foundTask = em.find(PushDeliveryTask.class, task.getId());
+		assertThat(foundTask.getNotification().getId()).isEqualTo(notification.getId());
+		assertThat(foundTask.getPushDevice().getId()).isEqualTo(device.getId());
+		assertThat(foundTask.getAttemptCount()).isZero();
+		assertThat(foundTask.getNextAttemptAt()).isEqualTo(nextAttemptAt);
+		assertThat(foundTask.getStoppedAt()).isNull();
+		assertThat(foundTask.getLastErrorCode()).isNull();
+		assertThat(foundTask.getCreatedAt()).isNotNull();
+		assertThat(foundTask.getUpdatedAt()).isNotNull();
 	}
 
 	@Test

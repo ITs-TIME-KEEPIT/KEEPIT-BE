@@ -61,8 +61,8 @@ dependencies {
 	// [P1] Redis - 필요 시 주석 해제 (application.yml의 redis 설정도 함께 활성화)
 	// implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 
-	// [P1] FCM Push - 필요 시 주석 해제
-	// implementation 'com.google.firebase:firebase-admin:9.11.0'
+	// FCM 푸시 발송 (Firebase Admin SDK, HTTP v1)
+	implementation 'com.google.firebase:firebase-admin:9.12.0'
 
 	// Lombok
 	compileOnly 'org.projectlombok:lombok'

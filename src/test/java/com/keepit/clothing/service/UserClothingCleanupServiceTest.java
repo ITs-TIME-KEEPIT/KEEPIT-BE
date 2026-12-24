@@ -25,6 +25,7 @@ import com.keepit.global.s3.LocalFileUploader;
 import com.keepit.holiday.PublicHolidayCalendar;
 import com.keepit.image.entity.Image;
 import com.keepit.image.service.ImageFileStorage;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.ActorType;
 import com.keepit.rental.entity.RejectReason;
@@ -63,6 +64,7 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /** 탈퇴 시 옷과 이미지의 보관 기준, 정리 후 기존 조회·대여 서비스의 동작을 MySQL에서 확인한다. */
 @DataJpaTest
@@ -82,6 +84,7 @@ class UserClothingCleanupServiceTest {
 	@Autowired private UserClothingQueryService userClothingQueryService;
 	@Autowired private MyClothingQueryService myClothingQueryService;
 	@Autowired private RentalService rentalService;
+	@MockitoBean private NotificationService notificationService;
 
 	private LocalDateTime now;
 	private User member;
