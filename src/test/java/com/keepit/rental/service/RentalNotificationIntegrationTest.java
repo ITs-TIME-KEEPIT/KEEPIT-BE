@@ -22,6 +22,7 @@ import com.keepit.global.oauth.kakao.KakaoOAuthClient;
 import com.keepit.global.oauth.kakao.KakaoUnlinkResult;
 import com.keepit.notification.entity.NotificationType;
 import com.keepit.notification.push.RecordingPushSender;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.rental.entity.RentalPeriod;
 import com.keepit.rental.entity.RentalStatus;
 import com.keepit.rental.entity.RejectReason;
@@ -93,6 +94,7 @@ class RentalNotificationIntegrationTest {
 	@Autowired private RecordingPushSender sender;
 	@MockitoBean private KakaoOAuthClient kakao;
 	@MockitoSpyBean private RentalRepository rentals;
+	@MockitoSpyBean private NotificationService notificationService;
 	@MockitoSpyBean(name = "pushDeliveryExecutor") private ThreadPoolTaskExecutor pushExecutor;
 
 	private final List<Long> memberIds = new ArrayList<>();
@@ -178,6 +180,56 @@ class RentalNotificationIntegrationTest {
 				signal(borrower, NotificationType.ACCEPTED, accepted, acceptedDevice),
 				signal(firstRival, NotificationType.INVALIDATED, invalidatedFirst, firstRivalDevice),
 				signal(secondRival, NotificationType.INVALIDATED, invalidatedSecond, secondRivalDevice));
+	}
+
+	@Test
+	@DisplayName("두 옷에서 서로 다른 대여자를 동시에 수락해도 교착 없이 각 대여자에게 무효 알림이 한 건씩 저장된다")
+	void concurrentAcceptancesWithCrossedBorrowersNotifyInvalidatedApplicantsWithoutDeadlock() throws Exception {
+		// 같은 두 대여자가 두 옷에 같은 기간으로 신청하고, 옷마다 다른 대여자가 수락된다.
+		User secondOwner = member(881003L, "알림둘째주인");
+		User secondBorrower = member(881004L, "알림둘째대여자");
+		long secondClothingId = clothing(secondOwner);
+		LocalDateTime expiresAt = NOW.plusHours(12);
+		long firstAccepted = rental(clothingId, owner, borrower, RentalStatus.REQUESTED, expiresAt, START);
+		long firstInvalidated = rental(clothingId, owner, secondBorrower, RentalStatus.REQUESTED, expiresAt, START);
+		long secondAccepted = rental(secondClothingId, secondOwner, secondBorrower, RentalStatus.REQUESTED, expiresAt, START);
+		long secondInvalidated = rental(secondClothingId, secondOwner, borrower, RentalStatus.REQUESTED, expiresAt, START);
+
+		// notifyRental은 기존 트랜잭션이 필요하므로 스파이도 트랜잭션 안에서 설정한다.
+		var beforeInvalidation = new CountDownLatch(2);
+		readCommitted().executeWithoutResult(status -> doAnswer(invocation -> {
+			// 상대가 잠근 대여자 행을 알림 FK로 참조하기 직전에 두 수락을 맞춘다.
+			// 회원 잠금에서 이미 직렬화된 경우에는 5초 뒤 먼저 도착한 쪽이 저장하고 커밋한다.
+			beforeInvalidation.countDown();
+			beforeInvalidation.await(5, SECONDS);
+			return invocation.callRealMethod();
+		}).when(notificationService).notifyRental(any(), any(), eq(NotificationType.INVALIDATED)));
+
+		// 별도 트랜잭션에서 두 수락을 실행하고, 어느 한쪽이라도 롤백되면 예외를 테스트에 전달한다.
+		var workers = Executors.newFixedThreadPool(2);
+		try {
+			var results = workers.invokeAll(List.of(
+					() -> rentalService.accept(owner.getId(), firstAccepted),
+					() -> rentalService.accept(secondOwner.getId(), secondAccepted)), TIMEOUT, SECONDS);
+			for (var result : results) {
+				result.get();
+			}
+		} finally {
+			workers.shutdownNow();
+			assertThat(workers.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+		}
+
+		// 두 수락이 커밋된 뒤 각 옷에서 겹친 신청만 무효가 되었는지 확인한다.
+		assertThat(rentalStatus(firstAccepted)).isEqualTo(RentalStatus.ACCEPTED);
+		assertThat(rentalStatus(secondAccepted)).isEqualTo(RentalStatus.ACCEPTED);
+		assertThat(rentalStatus(firstInvalidated)).isEqualTo(RentalStatus.INVALIDATED);
+		assertThat(rentalStatus(secondInvalidated)).isEqualTo(RentalStatus.INVALIDATED);
+
+		// 각 대여자는 자신이 수락되지 않은 옷의 신청 ID로 무효 알림을 한 건씩 받는다.
+		assertThat(notices()).filteredOn(notice -> notice.type() == NotificationType.INVALIDATED)
+				.containsExactlyInAnyOrder(
+						new Notice(secondBorrower.getId(), NotificationType.INVALIDATED, firstInvalidated),
+						new Notice(borrower.getId(), NotificationType.INVALIDATED, secondInvalidated));
 	}
 
 	@Test

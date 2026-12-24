@@ -344,8 +344,9 @@ class RentalServiceTest {
 			Rental overlapping = requested(2L, otherBorrower, period(20, 22), TradeMethod.DIRECT);
 			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
 			givenPendingRequests(target, overlapping);
-			when(supportRepository.lockUserStatuses(List.of(1L, 2L)))
-					.thenReturn(Map.of(deletedId, UserStatus.DELETED, 3L - deletedId, UserStatus.ACTIVE));
+			when(supportRepository.lockUserStatuses(List.of(1L, 2L, 3L)))
+					.thenReturn(Map.of(deletedId, UserStatus.DELETED, 3L - deletedId, UserStatus.ACTIVE,
+							3L, UserStatus.ACTIVE));
 
 			assertThatThrownBy(() -> rentalService.accept(1L, 1L))
 					.isInstanceOfSatisfying(RentalException.class, e -> {
@@ -381,6 +382,10 @@ class RentalServiceTest {
 			Rental farAway = requested(4L, otherBorrower, period(26, 27), TradeMethod.DIRECT);
 			when(rentalRepository.findById(1L)).thenReturn(Optional.of(target));
 			givenPendingRequests(target, overlapping, tooClose, farAway);
+
+			// 무효 대상 대여자가 여러 건을 신청했어도 한 번만 잠그고, 탈퇴 상태여도 수락한다.
+			when(supportRepository.lockUserStatuses(List.of(1L, 2L, 3L)))
+					.thenReturn(Map.of(1L, UserStatus.ACTIVE, 2L, UserStatus.ACTIVE, 3L, UserStatus.DELETED));
 
 			RentalAcceptResult result = rentalService.accept(1L, 1L);
 
