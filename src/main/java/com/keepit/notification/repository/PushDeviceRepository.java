@@ -63,13 +63,14 @@ public interface PushDeviceRepository extends JpaRepository<PushDevice, Long> {
 			""", nativeQuery = true)
 	Optional<Long> lockIdForUpdateSkippingLocked(@Param("deviceId") Long deviceId);
 
-	// 기기 상한 정리를 위해 회원의 기기 ID를 최근 등록 순으로 읽는다.
+	// 기기 상한 정리를 위해 방금 등록한 토큰을 맨 앞에 두고 나머지를 최근 등록 순으로 읽는다.
+	// 서버 시각이 기존 등록 시각보다 과거로 돌아가도 방금 등록한 기기가 정리 대상이 되지 않게 한다.
 	@Query(value = """
 			SELECT id FROM push_devices
 			WHERE user_id = :userId
-			ORDER BY last_registered_at DESC, id DESC
+			ORDER BY (token = :token) DESC, last_registered_at DESC, id DESC
 			""", nativeQuery = true)
-	List<Long> findIdsByUserIdNewestFirst(@Param("userId") Long userId);
+	List<Long> findIdsByUserIdCurrentTokenFirst(@Param("userId") Long userId, @Param("token") String token);
 
 	// 정리 대상 기기를 ID 순으로 배타 잠금하되, 발송 중이라 잠긴 기기는 기다리지 않고 건너뛴다.
 	// 후보를 읽은 뒤 다른 회원이 같은 토큰을 등록해 소유자가 바뀐 기기는 잠금 시점의 소유자 조건으로 제외한다.

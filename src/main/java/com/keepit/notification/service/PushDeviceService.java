@@ -68,8 +68,8 @@ public class PushDeviceService {
 		// 같은 트랜잭션에서 이전 소유자의 작업을 지워 계정 전환 뒤 옛 작업이 발송되지 않게 한다.
 		pushDeviceRepository.deleteOtherOwnersTasks(userId, token);
 
-		// 상한을 넘은 기기는 오래 재등록되지 않은 순으로 지운다. 방금 등록한 기기는 가장 최근이라 남는다.
-		List<Long> deviceIds = pushDeviceRepository.findIdsByUserIdNewestFirst(userId);
+		// 상한을 넘은 기기는 오래 재등록되지 않은 순으로 지운다. 방금 등록한 기기는 시각과 관계없이 맨 앞이라 남는다.
+		List<Long> deviceIds = pushDeviceRepository.findIdsByUserIdCurrentTokenFirst(userId, token);
 		if (deviceIds.size() <= MAX_DEVICES_PER_USER) {
 			return;
 		}
