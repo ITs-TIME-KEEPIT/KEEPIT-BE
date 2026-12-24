@@ -18,7 +18,8 @@ logging:
     com.keepit: debug
 
 # 키가 없는 개발 환경도 기동되도록 기본값은 비워 둔다(푸시만 꺼짐).
-# 푸시를 쓰려면 src/main/resources에 키 파일을 두고, 프로젝트 루트의 config/application-local.yml(gitignore 대상)에
-# firebase.service-account-file: <키 파일명>을 적거나 FIREBASE_SERVICE_ACCOUNT_FILE 환경변수를 준다.
+# 푸시를 쓰려면 키 파일을 저장소 밖에 두고, 프로젝트 루트의 config/application-local.yml(gitignore 대상)에
+# firebase.service-account-file: file:<키 파일 절대 경로>를 적거나 FIREBASE_SERVICE_ACCOUNT_FILE 환경변수로 같은 값을 준다.
+# 저장소 안에 두면 .gitignore 패턴에 걸리지 않는 파일명은 git add로 올라갈 수 있다.
 firebase:
   service-account-file: ${FIREBASE_SERVICE_ACCOUNT_FILE:}
