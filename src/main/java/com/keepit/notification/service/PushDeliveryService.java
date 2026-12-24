@@ -128,9 +128,9 @@ public class PushDeliveryService {
 	}
 
 	private boolean processTask(Long taskId, LocalDateTime cutoff) {
-		// 기기 ID만 먼저 읽은 뒤 기기 행부터 잠가 로그아웃 및 계정 전환과 잠금 순서를 맞춘다.
+		// 기기 ID만 먼저 읽은 뒤 기기 행부터 공유 잠금해 로그아웃 및 계정 전환과 잠금 순서를 맞춘다.
 		PushDevice device = taskRepository.findDeviceId(taskId)
-				.flatMap(pushDeviceRepository::lockByIdSkippingLocked)
+				.flatMap(pushDeviceRepository::lockByIdForShareSkippingLocked)
 				.orElse(null);
 		if (device == null) {
 			return false;
@@ -149,7 +149,7 @@ public class PushDeliveryService {
 			return false;
 		}
 
-		// 소유권을 확인한 기기를 잠근 상태에서 발송하고 결과를 반영한 뒤에만 잠금을 푼다.
+		// 소유권을 확인한 기기를 공유 잠금한 채 발송해, 발송이 끝나기 전에는 소유자가 바뀌지 않게 한다.
 		PushMessage message = PushMessageFactory.create(notification);
 		return applyResult(task, device, send(device.getToken(), message));
 	}
@@ -170,7 +170,13 @@ public class PushDeliveryService {
 			return false;
 		}
 		if (result instanceof PushSendResult.Unregistered) {
-			pushDeviceRepository.deleteDeviceById(device.getId());
+			// 공유 잠금을 배타 잠금으로 올릴 수 있을 때만 기기를 지운다. 대기 중인 계정 전환 등과 서로
+			// 기다리는 교착을 피하려고, 잡지 못하면 현재 작업만 지우고 기기는 다음 발송에서 다시 정리한다.
+			if (pushDeviceRepository.lockIdForUpdateSkippingLocked(device.getId()).isPresent()) {
+				pushDeviceRepository.deleteDeviceById(device.getId());
+			} else {
+				taskRepository.delete(task);
+			}
 			return false;
 		}
 

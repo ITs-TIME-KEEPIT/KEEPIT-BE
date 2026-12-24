@@ -45,13 +45,22 @@ public interface PushDeviceRepository extends JpaRepository<PushDevice, Long> {
 			""", nativeQuery = true)
 	List<PushDevice> lockAllByUserIdForShare(@Param("userId") Long userId);
 
-	// 발송은 작업보다 기기를 먼저 잠그고 다른 발송이 잡고 있으면 건너뛴다.
+	// 발송은 작업보다 기기를 먼저 공유 잠금한다. 대여 트랜잭션의 알림 저장(공유 잠금)은 막지 않고,
+	// 계정 전환·로그아웃(배타 잠금)은 발송이 끝날 때까지 기다리게 한다. 배타 잠금 중인 기기는 건너뛴다.
 	@Query(value = """
 			SELECT * FROM push_devices
 			WHERE id = :deviceId
+			FOR SHARE SKIP LOCKED
+			""", nativeQuery = true)
+	Optional<PushDevice> lockByIdForShareSkippingLocked(@Param("deviceId") Long deviceId);
+
+	// 등록 해제된 기기를 지우기 전에 배타 잠금을 시도하고, 다른 트랜잭션이 잡고 있으면 기다리지 않고 빈 값을 돌려준다.
+	@Query(value = """
+			SELECT id FROM push_devices
+			WHERE id = :deviceId
 			FOR UPDATE SKIP LOCKED
 			""", nativeQuery = true)
-	Optional<PushDevice> lockByIdSkippingLocked(@Param("deviceId") Long deviceId);
+	Optional<Long> lockIdForUpdateSkippingLocked(@Param("deviceId") Long deviceId);
 
 	// 등록 해제된 한 기기만 벌크 삭제하고 그 기기의 작업은 DB의 연쇄 삭제에 맡긴다.
 	@Modifying
