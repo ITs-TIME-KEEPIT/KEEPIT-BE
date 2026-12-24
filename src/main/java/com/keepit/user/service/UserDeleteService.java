@@ -8,6 +8,7 @@ import com.keepit.global.oauth.kakao.KakaoOAuthClient;
 import com.keepit.global.oauth.kakao.KakaoUnlinkResult;
 import com.keepit.global.response.code.ErrorResponseCode;
 import com.keepit.image.service.FileDeletionService;
+import com.keepit.notification.repository.PushDeviceRepository;
 import com.keepit.rental.repository.RentalRepository;
 import com.keepit.rental.service.UserRentalCleanupService;
 import com.keepit.user.dto.UserDeleteRequest;
@@ -44,6 +45,7 @@ public class UserDeleteService {
 	private final UserDeleteReasonRecordRepository userDeleteReasonRecordRepository;
 	private final FileDeletionService fileDeletionService;
 	private final RefreshTokenRepository refreshTokenRepository;
+	private final PushDeviceRepository pushDeviceRepository;
 	private final KakaoOAuthClient kakaoOAuthClient;
 	private final Clock clock;
 
@@ -137,6 +139,8 @@ public class UserDeleteService {
 		userRentalCleanupService.closePendingRequests(userId, now);
 		// 거래 이력이 없는 옷과 쓰이지 않는 이미지를 정리하고 삭제할 파일 키를 모은다.
 		List<String> keys = new ArrayList<>(userClothingCleanupService.cleanUp(userId));
+		// 카카오 연결 해제에 실패하면 기기와 발송 작업도 복원되도록 같은 트랜잭션에서 지운다.
+		pushDeviceRepository.deleteAllByUserId(userId);
 		// 상대 회원의 알림은 보존하고 탈퇴 회원이 받은 알림만 삭제한다.
 		userRepository.deleteReceivedNotifications(userId);
 

@@ -2,6 +2,7 @@ package com.keepit.user.controller;
 
 import static com.keepit.image.FileDeletionTestSupport.awaitFileDeletions;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
@@ -166,6 +167,8 @@ class UserDeleteIntegrationTest {
 
 		// 커밋된 거래와 옷을 참조하는 행부터 지운다.
 		for (Long id : memberIds) {
+			// 실패로 남은 기기를 회원보다 먼저 지우고 연결된 발송 작업은 FK로 정리한다.
+			jdbc.update("DELETE FROM push_devices WHERE user_id = ?", id);
 			jdbc.update("DELETE FROM notifications WHERE user_id = ?", id);
 		}
 		for (Long id : rentalIds) {
@@ -263,6 +266,14 @@ class UserDeleteIntegrationTest {
 		var other = jdbc.queryForMap("SELECT * FROM users WHERE id = ?", otherId);
 		List<String> committedDeletes = new ArrayList<>();
 
+		// 탈퇴 회원의 두 기기와 상대방 기기에 발송 작업을 준비해 삭제 범위를 비교한다.
+		Long firstTaskId = addDeliveryTask(userId, "withdraw-first");
+		Long secondTaskId = addDeliveryTask(userId, "withdraw-second");
+		Long otherTaskId = addDeliveryTask(otherId, "withdraw-other");
+		assertThat(pushDevices(userId)).hasSize(2);
+		var otherDevices = pushDevices(otherId);
+		assertThat(otherDevices).hasSize(1);
+
 		// 연결 끊기 직전에는 같은 트랜잭션에서 정리가 보이고 외부 연결에는 아직 보이지 않아야 한다.
 		when(kakao.unlink(KAKAO_ID)).thenAnswer(invocation -> {
 			assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
@@ -288,6 +299,11 @@ class UserDeleteIntegrationTest {
 		// 커밋 후에도 완료 거래·이력·거래 사진·해결된 신고와 다른 회원의 알림은 남는다.
 		assertAnonymized(before);
 		assertCleaned(scenario);
+		// 탈퇴자의 기기와 작업은 사라지고 상대 회원의 기기와 작업은 그대로 남는다.
+		assertThat(pushDevices(userId)).isEmpty();
+		assertThat(pushDevices(otherId)).isEqualTo(otherDevices);
+		assertThat(jdbc.queryForList("SELECT id FROM push_delivery_tasks WHERE id IN (?, ?, ?)", Long.class,
+				firstTaskId, secondTaskId, otherTaskId)).containsExactly(otherTaskId);
 		assertThat(evidence(scenario.completed())).isEqualTo(evidence);
 		assertThat(jdbc.queryForMap("SELECT * FROM users WHERE id = ?", otherId)).isEqualTo(other);
 		assertThat(committedDeletes).containsExactlyInAnyOrder(profileKey, scenario.removedKey());
@@ -508,21 +524,29 @@ class UserDeleteIntegrationTest {
 	}
 
 	@Test
-	@DisplayName("카카오 오류는 USER_502_1로 반환하고 사유·신청·옷·세션·파일을 모두 복원한다")
+	@DisplayName("카카오 오류는 USER_502_1로 반환하고 기기·발송 작업을 포함한 탈퇴 정리를 롤백한다")
 	void rollsBackWhenUnlinkFails(CapturedOutput output) throws Exception {
 		Scenario scenario = scenario();
+		// 카카오 호출 전 삭제 여부와 롤백 후 원복 여부를 모두 비교할 기기와 작업을 준비한다.
+		addDeliveryTask(userId, "withdraw-rollback");
 		var member = memberRow();
 		var before = snapshot();
+		assertThat(pushDevices(userId)).hasSize(1);
+		assertThat(pushDeliveryTasks(userId, otherId)).hasSize(1);
+		List<Integer> deviceCountsAtUnlink = new ArrayList<>();
 		when(kakao.unlink(KAKAO_ID)).thenAnswer(invocation -> {
 			// 실제 정리가 끝난 직후 실패시켜 변경 전과 같은 결과만으로 통과하지 않게 한다.
 			assertAnonymized(member);
 			assertCleaned(scenario);
 			assertThat(reasonsSinceRequest()).hasSize(1);
 			assertThat(pendingKeys()).containsExactlyInAnyOrder(profileKey, scenario.removedKey());
+			deviceCountsAtUnlink.add(pushDevices(userId).size());
 			throw new RestClientException("카카오비공개오류본문");
 		});
 
 		assertUnlinkFailure(before);
+		// 호출 시점에는 실제로 기기가 삭제됐고, 실패 응답 뒤에는 스냅샷과 같아야 한다.
+		assertThat(deviceCountsAtUnlink).as("카카오 연결 끊기 직전 남은 탈퇴 회원 기기 수").containsExactly(0);
 		verify(kakao).unlink(KAKAO_ID);
 		verifyNoMoreInteractions(kakao);
 		assertPrivateLog(output);
@@ -690,9 +714,13 @@ class UserDeleteIntegrationTest {
 	}
 
 	private void assertCleaned(Scenario scenario) {
-		// 내 알림만 지우고 신청 방향에 따라 대여자 취소 또는 시스템 무효로 종료한다.
+		// 내 알림은 지우고 상대방에게는 기존 신청 알림과 대여별 종료 알림을 남긴다.
 		assertThat(jdbc.queryForList("SELECT id FROM notifications WHERE user_id = ?", userId)).isEmpty();
-		assertThat(jdbc.queryForList("SELECT id FROM notifications WHERE user_id = ?", otherId)).hasSize(1);
+		assertThat(jdbc.query("""
+				SELECT type, rental_id FROM notifications WHERE user_id = ?
+				""", (row, index) -> tuple(row.getString("type"), row.getLong("rental_id")), otherId))
+				.containsExactlyInAnyOrder(tuple("REQUEST_ARRIVED", scenario.incoming()),
+						tuple("INVALIDATED", scenario.incoming()), tuple("CANCELED", scenario.outgoing()));
 		assertThat(jdbc.queryForMap("SELECT status, canceled_by FROM rentals WHERE id = ?", scenario.outgoing()))
 				.containsEntry("status", "CANCELED").containsEntry("canceled_by", "BORROWER");
 		assertThat(jdbc.queryForObject("SELECT status FROM rentals WHERE id = ?", String.class, scenario.incoming()))
@@ -754,18 +782,49 @@ class UserDeleteIntegrationTest {
 	}
 
 	private Map<String, Object> snapshot() {
-		// 상태값뿐 아니라 기존 이력·시각·로그인 행과 새로 생긴 삭제 작업까지 비교한다.
-		return Map.of("member", memberRow(),
-				"session", jdbc.queryForList("SELECT * FROM refresh_tokens WHERE user_id = ?", userId),
-				"notifications", jdbc.queryForList("SELECT * FROM notifications WHERE user_id IN (?, ?) ORDER BY id", userId, otherId),
-				"clothes", jdbc.queryForList("SELECT * FROM clothes WHERE owner_id IN (?, ?) ORDER BY id", userId, otherId),
-				"photos", jdbc.queryForList("""
+		// 기존 이력·로그인 행·파일 삭제 작업과 푸시 기기·발송 작업을 함께 비교한다.
+		return Map.ofEntries(
+				Map.entry("member", memberRow()),
+				Map.entry("session", jdbc.queryForList("SELECT * FROM refresh_tokens WHERE user_id = ?", userId)),
+				Map.entry("notifications", jdbc.queryForList("SELECT * FROM notifications WHERE user_id IN (?, ?) ORDER BY id",
+						userId, otherId)),
+				Map.entry("clothes", jdbc.queryForList("SELECT * FROM clothes WHERE owner_id IN (?, ?) ORDER BY id",
+						userId, otherId)),
+				Map.entry("photos", jdbc.queryForList("""
 						SELECT p.* FROM clothing_photos p JOIN clothes c ON c.id = p.clothing_id
 						WHERE c.owner_id IN (?, ?) ORDER BY p.id
-						""", userId, otherId),
-				"images", jdbc.queryForList("SELECT * FROM images WHERE uploader_id = ? ORDER BY id", userId),
-				"rentals", rentalIds.stream().map(this::evidence).toList(),
-				"reasons", reasonsSinceRequest(), "tasks", pendingKeys());
+						""", userId, otherId)),
+				Map.entry("images", jdbc.queryForList("SELECT * FROM images WHERE uploader_id = ? ORDER BY id", userId)),
+				Map.entry("rentals", rentalIds.stream().map(this::evidence).toList()),
+				Map.entry("reasons", reasonsSinceRequest()),
+				Map.entry("tasks", pendingKeys()),
+				Map.entry("pushDevices", List.of(pushDevices(userId), pushDevices(otherId))),
+				Map.entry("pushDeliveryTasks", pushDeliveryTasks(userId, otherId)));
+	}
+
+	private Long addDeliveryTask(Long memberId, String token) {
+		// 기존 시나리오의 받은 알림에 기기와 발송 작업을 연결하고 생성된 작업 ID를 반환한다.
+		Long notificationId = jdbc.queryForObject("SELECT id FROM notifications WHERE user_id = ?", Long.class, memberId);
+		Long deviceId = insert("""
+				INSERT INTO push_devices (user_id, token, last_registered_at, created_at, updated_at)
+				VALUES (?, ?, NOW(6), NOW(6), NOW(6))
+				""", memberId, token);
+		return insert("""
+				INSERT INTO push_delivery_tasks (notification_id, push_device_id, next_attempt_at, created_at, updated_at)
+				VALUES (?, ?, NOW(6), NOW(6), NOW(6))
+				""", notificationId, deviceId);
+	}
+
+	private List<Map<String, Object>> pushDevices(Long memberId) {
+		return jdbc.queryForList("SELECT * FROM push_devices WHERE user_id = ? ORDER BY id", memberId);
+	}
+
+	private List<Map<String, Object>> pushDeliveryTasks(Long firstMemberId, Long secondMemberId) {
+		// 상태와 FK가 모두 원복되는지 확인할 수 있도록 두 회원의 작업 행 전체를 읽는다.
+		return jdbc.queryForList("""
+				SELECT t.* FROM push_delivery_tasks t JOIN push_devices d ON d.id = t.push_device_id
+				WHERE d.user_id IN (?, ?) ORDER BY t.id
+				""", firstMemberId, secondMemberId);
 	}
 
 	private List<List<Map<String, Object>>> evidence(Long rentalId) {

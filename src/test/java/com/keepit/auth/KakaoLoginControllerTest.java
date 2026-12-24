@@ -21,6 +21,7 @@ import com.keepit.global.oauth.kakao.KakaoProperties;
 import com.keepit.global.oauth.kakao.dto.KakaoTokenInfo;
 import com.keepit.global.security.jwt.JwtProperties;
 import com.keepit.global.security.jwt.JwtTokenProvider;
+import com.keepit.notification.repository.PushDeviceRepository;
 import com.keepit.user.entity.RefreshToken;
 import com.keepit.user.entity.User;
 import com.keepit.user.repository.RefreshTokenRepository;
@@ -57,7 +58,8 @@ class KakaoLoginControllerTest {
 		members = mock(KakaoMemberService.class);
 		users = mock(UserRepository.class);
 		sessions = mock(RefreshTokenRepository.class);
-		loginTokens = new LoginTokenService(jwt, sessions, users, Clock.system(ClockConfig.SEOUL));
+		loginTokens = new LoginTokenService(jwt, sessions, users, mock(PushDeviceRepository.class),
+				Clock.system(ClockConfig.SEOUL));
 		var loginService = new KakaoLoginService(kakao, new KakaoProperties(12345L, "test-admin-key"), members, json);
 		mvc = MockMvcBuilders.standaloneSetup(new KakaoLoginController(loginService, loginTokens))
 				.setControllerAdvice(new GlobalExceptionHandler())

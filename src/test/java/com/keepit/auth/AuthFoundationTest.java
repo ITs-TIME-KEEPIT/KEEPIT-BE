@@ -8,6 +8,7 @@ import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.security.jwt.JwtProperties;
 import com.keepit.global.security.jwt.JwtTokenProvider;
+import com.keepit.notification.repository.PushDeviceRepository;
 import com.keepit.user.entity.User;
 import com.keepit.user.fixture.DeletedUserFixture;
 import com.keepit.user.repository.RefreshTokenRepository;
@@ -32,6 +33,7 @@ class AuthFoundationTest {
 
 	@Autowired UserRepository users;
 	@Autowired RefreshTokenRepository refreshTokens;
+	@Autowired PushDeviceRepository pushDeviceRepository;
 	@Autowired JdbcTemplate jdbc;
 	final JwtTokenProvider jwt = new JwtTokenProvider(new JwtProperties("test-secret-key-must-be-at-least-32-bytes-long!!", 60000, 120000));
 
@@ -78,7 +80,8 @@ class AuthFoundationTest {
 	@Test
 	void repeatedIssuanceRotatesStoredHashEvenWithinOneSecond() throws Exception {
 		User user = users.saveAndFlush(User.builder().kakaoId("ready").nickname("회원").phone("01012345678").build());
-		LoginTokenService service = new LoginTokenService(jwt, refreshTokens, users, Clock.system(ClockConfig.SEOUL));
+		LoginTokenService service = new LoginTokenService(jwt, refreshTokens, users, pushDeviceRepository,
+				Clock.system(ClockConfig.SEOUL));
 		var first = service.issue(user);
 		var second = service.issue(user);
 		assertThat(jwt.isAccessToken(second.accessToken())).isTrue();
