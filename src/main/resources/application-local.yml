@@ -17,6 +17,8 @@ logging:
   level:
     com.keepit: debug
 
-# 로컬은 src/main/resources에 둔 키 파일을 쓴다(파일은 gitignore 대상).
+# 키가 없는 개발 환경도 기동되도록 기본값은 비워 둔다(푸시만 꺼짐).
+# 푸시를 쓰려면 src/main/resources에 키 파일을 두고, 프로젝트 루트의 config/application-local.yml(gitignore 대상)에
+# firebase.service-account-file: <키 파일명>을 적거나 FIREBASE_SERVICE_ACCOUNT_FILE 환경변수를 준다.
 firebase:
-  service-account-file: ${FIREBASE_SERVICE_ACCOUNT_FILE:keepit-952ac-firebase-adminsdk-fbsvc-d718bcbef9.json}
+  service-account-file: ${FIREBASE_SERVICE_ACCOUNT_FILE:}

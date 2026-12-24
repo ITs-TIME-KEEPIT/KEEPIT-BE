@@ -40,6 +40,8 @@ out/
 .env
 .env.*
 !.env.example
+# 개인 로컬 설정 덮어쓰기 (Spring Boot가 ./config/application-{profile}.yml을 자동으로 읽음)
+/config/application-*.yml
 # Firebase 서비스 계정 키 (환경변수 FIREBASE_SERVICE_ACCOUNT로만 주입)
 *firebase*.json
 *.pem
