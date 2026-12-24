@@ -2,6 +2,7 @@ package com.keepit.notification.repository;
 
 import com.keepit.notification.entity.PushDevice;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -45,13 +46,47 @@ public interface PushDeviceRepository extends JpaRepository<PushDevice, Long> {
 			""", nativeQuery = true)
 	List<PushDevice> lockAllByUserIdForShare(@Param("userId") Long userId);
 
-	// 발송은 작업보다 기기를 먼저 잠그고 다른 발송이 잡고 있으면 건너뛴다.
+	// 발송은 작업보다 기기를 먼저 공유 잠금한다. 대여 트랜잭션의 알림 저장(공유 잠금)은 막지 않고,
+	// 계정 전환·로그아웃(배타 잠금)은 발송이 끝날 때까지 기다리게 한다. 배타 잠금 중인 기기는 건너뛴다.
 	@Query(value = """
 			SELECT * FROM push_devices
 			WHERE id = :deviceId
+			FOR SHARE SKIP LOCKED
+			""", nativeQuery = true)
+	Optional<PushDevice> lockByIdForShareSkippingLocked(@Param("deviceId") Long deviceId);
+
+	// 등록 해제된 기기를 지우기 전에 배타 잠금을 시도하고, 다른 트랜잭션이 잡고 있으면 기다리지 않고 빈 값을 돌려준다.
+	@Query(value = """
+			SELECT id FROM push_devices
+			WHERE id = :deviceId
 			FOR UPDATE SKIP LOCKED
 			""", nativeQuery = true)
-	Optional<PushDevice> lockByIdSkippingLocked(@Param("deviceId") Long deviceId);
+	Optional<Long> lockIdForUpdateSkippingLocked(@Param("deviceId") Long deviceId);
+
+	// 기기 상한 정리를 위해 방금 등록한 토큰을 맨 앞에 두고 나머지를 최근 등록 순으로 읽는다.
+	// 서버 시각이 기존 등록 시각보다 과거로 돌아가도 방금 등록한 기기가 정리 대상이 되지 않게 한다.
+	@Query(value = """
+			SELECT id FROM push_devices
+			WHERE user_id = :userId
+			ORDER BY (token = :token) DESC, last_registered_at DESC, id DESC
+			""", nativeQuery = true)
+	List<Long> findIdsByUserIdCurrentTokenFirst(@Param("userId") Long userId, @Param("token") String token);
+
+	// 정리 대상 기기를 ID 순으로 배타 잠금하되, 발송 중이라 잠긴 기기는 기다리지 않고 건너뛴다.
+	// 후보를 읽은 뒤 다른 회원이 같은 토큰을 등록해 소유자가 바뀐 기기는 잠금 시점의 소유자 조건으로 제외한다.
+	@Query(value = """
+			SELECT id FROM push_devices
+			WHERE id IN (:deviceIds) AND user_id = :userId
+			ORDER BY id
+			FOR UPDATE SKIP LOCKED
+			""", nativeQuery = true)
+	List<Long> lockOwnedIdsForUpdateSkippingLocked(@Param("userId") Long userId,
+			@Param("deviceIds") Collection<Long> deviceIds);
+
+	// 여러 기기를 한 번에 지우고 그 기기의 작업은 DB의 연쇄 삭제에 맡긴다.
+	@Modifying
+	@Query("delete from PushDevice d where d.id in :deviceIds")
+	void deleteAllByIdIn(@Param("deviceIds") Collection<Long> deviceIds);
 
 	// 등록 해제된 한 기기만 벌크 삭제하고 그 기기의 작업은 DB의 연쇄 삭제에 맡긴다.
 	@Modifying

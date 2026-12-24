@@ -220,6 +220,40 @@ class PushDeliveryServiceTest {
 	}
 
 	@Test
+	@DisplayName("같은 수신자의 발송이 멈춰 있어도 새 알림과 작업은 커밋된다")
+	void commitsAnotherNotificationWhileSendIsBlocked() throws Exception {
+		// 수신자 기기 한 대의 첫 발송을 멈춰 발송 트랜잭션이 기기 잠금을 유지하게 한다.
+		String token = "push-notification-during-send";
+		long deviceId = addDevice(recipient, token);
+		var entered = new CountDownLatch(1);
+		var resume = new CountDownLatch(1);
+		blockSend(token, entered, resume);
+		var requests = Executors.newSingleThreadExecutor();
+		try {
+			commitNotification();
+			assertThat(entered.await(TIMEOUT, SECONDS)).as("첫 알림 발송 진입").isTrue();
+
+			// 새 트랜잭션의 완료와 기기 잠금 대기 중 어느 쪽이 먼저 관찰되는지 확인한다.
+			var saving = requests.submit(this::commitNotification);
+			await().atMost(TIMEOUT, SECONDS).until(() -> saving.isDone() || isWaitingForDeviceLock());
+			assertThat(saving).as("첫 발송을 재개하기 전에 새 알림 저장을 완료해야 한다").isDone();
+			saving.get(TIMEOUT, SECONDS);
+
+			// 별도 연결에서 두 알림과 작업이 보이고 발송 큐에는 첫 호출만 진행 중이어야 한다.
+			assertThat(notificationIds()).hasSize(2);
+			assertThat(countCommittedTasks(deviceId)).isEqualTo(2);
+			assertThat(sender.sentTokens()).containsExactly(token);
+		} finally {
+			// 실패하더라도 발송을 풀고 저장 스레드가 트랜잭션을 마칠 때까지 기다린다.
+			resume.countDown();
+			requests.shutdown();
+			assertThat(requests.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+		}
+		awaitFirstDispatch();
+		assertThat(taskRows(deviceId)).isEmpty();
+	}
+
+	@Test
 	@DisplayName("수신자 기기가 없으면 알림만 저장한다")
 	void savesOnlyNotificationWhenRecipientHasNoDevices() throws Exception {
 		// 다른 회원에게 기기가 있어도 수신자에게 기기가 없는 경우를 확인한다.
@@ -371,6 +405,60 @@ class PushDeliveryServiceTest {
 		assertThat(taskRows(removed)).isEmpty();
 		assertThat(onlyTask(retained).id()).isEqualTo(retainedTask);
 		assertThat(notificationIds()).containsExactly(firstNotification, otherNotification);
+	}
+
+	@Test
+	@DisplayName("공유 잠금 중 UNREGISTERED는 현재 작업만 지우고 다음 주기에 기기를 지운다")
+	void deletesOnlyCurrentTaskOnUnregisteredWhileDeviceIsShareLocked() throws Exception {
+		// 현재 주기에는 첫 작업만 대상이 되고 같은 기기의 다음 작업은 예약 시각까지 남겨 둔다.
+		String token = "push-unregistered-share-locked";
+		long deviceId = addDevice(recipient, token);
+		long firstNotification = addNotification();
+		long nextNotification = addNotification();
+		LocalDateTime nextDue = NOW.plusHours(1);
+		addTask(firstNotification, deviceId, NOW);
+		long nextTask = addTask(nextNotification, deviceId, nextDue);
+		sender.respondWith(token, new PushSendResult.Unregistered());
+
+		var worker = Executors.newSingleThreadExecutor();
+		try {
+			// 별도 연결에서 기기 공유 잠금을 유지한 채 발송 트랜잭션을 실행한다.
+			try (var connection = dataSource.getConnection()) {
+				connection.setAutoCommit(false);
+				try {
+					try (var statement = connection.prepareStatement("SELECT id FROM push_devices WHERE id = ? FOR SHARE")) {
+						statement.setLong(1, deviceId);
+						try (var rows = statement.executeQuery()) {
+							assertThat(rows.next()).as("공유 잠금을 잡을 기기 행").isTrue();
+						}
+					}
+
+					// 삭제용 배타 잠금을 기다리지 않고 발송과 현재 작업 삭제를 마쳐야 한다.
+					var retry = worker.submit(delivery::retryDueTasks);
+					await().atMost(TIMEOUT, SECONDS).until(() -> retry.isDone() || isWaitingForDeviceLock());
+					assertThat(retry).as("기기 공유 잠금 중 재시도 완료").isDone();
+					retry.get(TIMEOUT, SECONDS);
+					assertThat(sender.sentTokens()).containsExactly(token);
+					assertThat(sender.calls().get(0).message().data()).containsEntry("notificationId", Long.toString(firstNotification));
+					assertThat(deviceIds(recipient)).containsExactly(deviceId);
+					assertThat(onlyTask(deviceId).id()).isEqualTo(nextTask);
+				} finally {
+					connection.rollback();
+				}
+			}
+
+			// 잠금을 푼 뒤 다음 주기에는 남은 작업을 보내고 기기와 작업을 정리한다.
+			setTime(nextDue);
+			worker.submit(delivery::retryDueTasks).get(TIMEOUT, SECONDS);
+			assertThat(sender.sentTokens()).containsExactly(token, token);
+			assertThat(sender.calls().get(1).message().data()).containsEntry("notificationId", Long.toString(nextNotification));
+			assertThat(deviceIds(recipient)).isEmpty();
+			assertThat(taskRows(deviceId)).isEmpty();
+			assertThat(notificationIds()).containsExactly(firstNotification, nextNotification);
+		} finally {
+			worker.shutdownNow();
+			assertThat(worker.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+		}
 	}
 
 	@Test
@@ -571,6 +659,10 @@ class PushDeliveryServiceTest {
 		long originalDevice = addDevice(recipient, token);
 		long notificationId = addNotification();
 		addTask(notificationId, originalDevice, NOW);
+		// 발송이 끝난 뒤 소유자가 바뀌면 이전 회원의 예약 작업도 제거돼야 한다.
+		long laterNotification = addNotification();
+		LocalDateTime laterDue = NOW.plusHours(1);
+		addTask(laterNotification, originalDevice, laterDue);
 		User requester = transfersDevice ? owner : recipient;
 		String authorization = "Bearer " + members.login(requester.getKakaoId()).accessToken();
 		var entered = new CountDownLatch(1);
@@ -601,10 +693,15 @@ class PushDeliveryServiceTest {
 			assertThat(deviceIds(recipient)).isEmpty();
 			if (transfersDevice) {
 				assertThat(deviceIds(owner)).containsExactly(originalDevice);
+
+				// 예약 시각이 지나도 새 소유자에게 이전 회원의 알림을 보내지 않는다.
+				setTime(laterDue);
+				delivery.retryDueTasks();
+				assertThat(sender.sentTokens()).containsExactly(token);
 			} else {
 				assertThat(deviceIds(owner)).isEmpty();
 			}
-			assertThat(notificationIds()).containsExactly(notificationId);
+			assertThat(notificationIds()).containsExactly(notificationId, laterNotification);
 		} finally {
 			resume.countDown();
 			workers.shutdownNow();

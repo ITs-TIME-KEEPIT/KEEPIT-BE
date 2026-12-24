@@ -13,6 +13,7 @@ import com.keepit.user.repository.UserRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -23,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class PushDeviceService {
 
 	private static final int MAX_TOKEN_LENGTH = 2048;
+	// 휴대폰·태블릿 등 여러 기기는 허용하되 재설치로 쌓이는 옛 토큰은 제한한다.
+	static final int MAX_DEVICES_PER_USER = 5;
 
 	private final UserRepository userRepository;
 	private final RefreshTokenRepository refreshTokenRepository;
@@ -64,5 +67,18 @@ public class PushDeviceService {
 
 		// 같은 트랜잭션에서 이전 소유자의 작업을 지워 계정 전환 뒤 옛 작업이 발송되지 않게 한다.
 		pushDeviceRepository.deleteOtherOwnersTasks(userId, token);
+
+		// 상한을 넘은 기기는 오래 재등록되지 않은 순으로 지운다. 방금 등록한 기기는 시각과 관계없이 맨 앞이라 남는다.
+		List<Long> deviceIds = pushDeviceRepository.findIdsByUserIdCurrentTokenFirst(userId, token);
+		if (deviceIds.size() <= MAX_DEVICES_PER_USER) {
+			return;
+		}
+
+		// 발송 중인 기기는 기다리지 않고 건너뛰어 등록 요청이 FCM 응답을 기다리지 않게 하고, 다음 등록 때 다시 정리한다.
+		List<Long> lockedIds = pushDeviceRepository.lockOwnedIdsForUpdateSkippingLocked(userId,
+				deviceIds.subList(MAX_DEVICES_PER_USER, deviceIds.size()));
+		if (!lockedIds.isEmpty()) {
+			pushDeviceRepository.deleteAllByIdIn(lockedIds);
+		}
 	}
 }

@@ -33,10 +33,13 @@ import tools.jackson.databind.json.JsonMapper;
 @ResourceLock("firebase-apps")
 class FirebaseInitializerTest {
 
-	private static final String SERVICE_ACCOUNT_PROPERTY = "firebase.service-account-file=";
+	private static final String SERVICE_ACCOUNT_PROPERTY = "firebase.service-account=";
+	private static final String SERVICE_ACCOUNT_FILE_PROPERTY = "firebase.service-account-file=";
 	private static final String SETTINGS_ERROR = "Firebase 서비스 계정 설정 오류";
 
+	// 외부 환경변수의 키가 테스트에 섞이지 않도록 두 설정을 비운다.
 	private final ApplicationContextRunner runner = new ApplicationContextRunner()
+			.withPropertyValues(SERVICE_ACCOUNT_PROPERTY, SERVICE_ACCOUNT_FILE_PROPERTY)
 			.withUserConfiguration(FirebaseInitializer.class);
 
 	@TempDir
@@ -60,6 +63,61 @@ class FirebaseInitializerTest {
 		}
 	}
 
+	@Test
+	@DisplayName("서비스 계정 JSON과 파일 위치가 모두 비면 기본 앱을 만들지 않는다")
+	void skipsInitializationWhenBothSettingsAreEmpty() {
+		// 두 설정이 빈 상태에서도 컨텍스트가 정상적으로 기동하는지 확인한다.
+		runner.run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(FirebaseApp.getApps()).isEmpty();
+		});
+	}
+
+	@Test
+	@DisplayName("서비스 계정 JSON 문자열로 기본 앱을 만들고 컨텍스트 종료 시 삭제한다")
+	void createsAndDeletesDefaultAppFromJson() throws GeneralSecurityException {
+		// 파일 없이 JSON 문자열만으로 SDK에 기본 앱이 등록되는지 확인한다.
+		runner.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + serviceAccountJson()).run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(FirebaseApp.getApps()).containsExactly(FirebaseApp.getInstance());
+		});
+
+		// 정리 훅이 실행되기 전에 컨텍스트가 앱을 삭제했는지 확인한다.
+		assertThat(FirebaseApp.getApps()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("서비스 계정 JSON이 정상이면 파일이 없어도 기본 앱을 만든다")
+	void prefersJsonOverMissingFile() throws GeneralSecurityException {
+		// 파일을 먼저 읽으면 기동에 실패하도록 존재하지 않는 경로를 지정한다.
+		Path missingFile = tempDirectory.resolve("missing.json");
+		runner.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + serviceAccountJson(),
+				SERVICE_ACCOUNT_FILE_PROPERTY + missingFile.toUri().toASCIIString()).run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(FirebaseApp.getApps()).containsExactly(FirebaseApp.getInstance());
+		});
+	}
+
+	@Test
+	@DisplayName("JSON 문자열이 깨지면 정상 파일로 대체하지 않고 원문 노출 없이 기동을 중단한다")
+	void rejectsMalformedJsonDespiteValidFile(CapturedOutput output) throws GeneralSecurityException, IOException {
+		// 정상 파일을 함께 지정해 JSON 파싱 실패가 파일로 가려지지 않는지 확인한다.
+		String marker = "malformed-inline-json-private-test-marker";
+		String malformed = "{\"type\":\"service_account\",\"private_key\":\"" + marker + "\"";
+		var configured = withServiceAccountFile(writeServiceAccount())
+				.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + malformed);
+		assertSanitizedStartupFailure(configured, marker, output);
+	}
+
+	@Test
+	@DisplayName("서비스 계정 JSON에 해석할 수 없는 placeholder가 있어도 원문 노출 없이 기동을 중단한다")
+	void rejectsUnresolvablePlaceholderWithoutLeakingJson(CapturedOutput output) {
+		// Spring이 값을 placeholder로 해석하면 실패 메시지에 원문이 남으므로, 원문 그대로 읽어 고정 오류로 끝나는지 확인한다.
+		String marker = "placeholder-json-private-test-marker";
+		String json = "{\"type\":\"service_account\",\"private_key\":\"" + marker + "${keepit.missing.value}\"}";
+		assertSanitizedStartupFailure(runner.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + json), marker, output);
+	}
+
 	@ParameterizedTest(name = "{0} 경로")
 	@ValueSource(strings = {"file:", "classpath:", ""})
 	@DisplayName("가짜 서비스 계정으로 기본 앱을 만들고 컨텍스트 종료 시 삭제한다")
@@ -68,7 +126,7 @@ class FirebaseInitializerTest {
 		Path credentials = writeServiceAccount();
 		String location = prefix.equals("file:") ? credentials.toUri().toASCIIString() : prefix + credentials.getFileName();
 		try (var loader = new URLClassLoader(new URL[]{tempDirectory.toUri().toURL()}, getClass().getClassLoader())) {
-			runner.withClassLoader(loader).withPropertyValues(SERVICE_ACCOUNT_PROPERTY + location).run(context -> {
+			runner.withClassLoader(loader).withPropertyValues(SERVICE_ACCOUNT_FILE_PROPERTY + location).run(context -> {
 				// SDK에 실제로 등록된 앱과 연결·읽기 타임아웃을 확인한다.
 				assertThat(context).hasNotFailed();
 				FirebaseApp app = FirebaseApp.getInstance();
@@ -87,7 +145,7 @@ class FirebaseInitializerTest {
 	@DisplayName("이미 초기화된 앱은 두 번째 컨텍스트가 닫혀도 유지한다")
 	void onlyDeletesTheAppOwnedByTheContext() throws GeneralSecurityException, IOException {
 		// 첫 컨텍스트가 앱을 만들고 같은 경로의 두 번째 컨텍스트는 기존 기본 앱을 사용한다.
-		var configured = runner.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + writeServiceAccount().toUri().toASCIIString());
+		var configured = withServiceAccountFile(writeServiceAccount());
 		configured.run(owner -> {
 			assertThat(owner).hasNotFailed();
 			FirebaseApp original = FirebaseApp.getInstance();
@@ -108,7 +166,7 @@ class FirebaseInitializerTest {
 		// JSON 파서가 읽다가 실패할 입력을 만든다. 표시 문자열은 유출 여부를 구별하기 위한 테스트 값이다.
 		String marker = "malformed-json-private-test-marker";
 		String malformed = "{\"type\":\"service_account\",\"private_key\":\"" + marker + "\"";
-		assertSanitizedStartupFailure(writeFixture(malformed), marker, output);
+		assertSanitizedStartupFailure(withServiceAccountFile(writeFixture(malformed)), marker, output);
 	}
 
 	@Test
@@ -124,11 +182,16 @@ class FirebaseInitializerTest {
 				  "refresh_token": "keepit-test-refresh"
 				}
 				""".formatted(marker);
-		assertSanitizedStartupFailure(writeFixture(authorizedUser), marker, output);
+		assertSanitizedStartupFailure(withServiceAccountFile(writeFixture(authorizedUser)), marker, output);
 	}
 
-	private void assertSanitizedStartupFailure(Path credentials, String marker, CapturedOutput output) {
-		runner.withPropertyValues(SERVICE_ACCOUNT_PROPERTY + credentials.toUri().toASCIIString()).run(context -> {
+	private ApplicationContextRunner withServiceAccountFile(Path credentials) {
+		// 임시 파일을 운영체제에 관계없이 읽을 수 있도록 file: URI로 전달한다.
+		return runner.withPropertyValues(SERVICE_ACCOUNT_FILE_PROPERTY + credentials.toUri().toASCIIString());
+	}
+
+	private void assertSanitizedStartupFailure(ApplicationContextRunner configured, String marker, CapturedOutput output) {
+		configured.run(context -> {
 			// 고정 메시지로만 실패하며 SDK 예외가 cause에 붙거나 스택에 입력이 남으면 실패로 본다.
 			assertThat(context).hasFailed();
 			Throwable failure = context.getStartupFailure();
@@ -142,13 +205,18 @@ class FirebaseInitializerTest {
 	}
 
 	private Path writeServiceAccount() throws GeneralSecurityException, IOException {
+		// 파일 경로가 필요한 테스트에서만 가짜 서비스 계정을 저장한다.
+		return writeFixture(serviceAccountJson());
+	}
+
+	private String serviceAccountJson() throws GeneralSecurityException {
 		// SDK가 파싱할 RSA 키는 실행마다 생성하고 키 내용은 출력하지 않는다.
 		KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
 		generator.initialize(2048);
 		String encoded = Base64.getMimeEncoder(64, new byte[]{'\n'})
 				.encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
 		String privateKey = "-----BEGIN PRIVATE KEY-----\n" + encoded + "\n-----END PRIVATE KEY-----\n";
-		String serviceAccount = JsonMapper.builder().build().createObjectNode()
+		return JsonMapper.builder().build().createObjectNode()
 				.put("type", "service_account")
 				.put("project_id", "keepit-fcm-test")
 				.put("private_key_id", "generated-test-key")
@@ -157,7 +225,6 @@ class FirebaseInitializerTest {
 				.put("client_id", "1234")
 				.put("token_uri", "https://example.invalid/token")
 				.toString();
-		return writeFixture(serviceAccount);
 	}
 
 	private Path writeFixture(String content) throws IOException {
