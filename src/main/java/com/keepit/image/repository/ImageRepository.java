@@ -54,6 +54,23 @@ public interface ImageRepository extends JpaRepository<Image, Long> {
 	List<Image> findUnreferencedByUploaderIdForUpdate(@Param("uploaderId") Long uploaderId);
 
 	/**
+	 * 삭제한 옷 한 벌의 사진 키 중, 등록 사진·거래 사진·영수증 어디에도 남지 않은 업로더 본인의 이미지만 고른다(#104).
+	 * 키로만 고르므로 회원의 다른 업로드는 대상이 아니다. 다른 정리 작업과 같은 id 순서로 잠근다.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("""
+			select i from Image i
+			where i.uploader.id = :uploaderId
+			  and i.imageKey in :keys
+			  and not exists (select p.id from ClothingPhoto p where p.imageKey = i.imageKey)
+			  and not exists (select r.id from RentalPhoto r where r.imageKey = i.imageKey)
+			  and not exists (select d.id from DamageClaim d where d.receiptImageKey = i.imageKey)
+			order by i.id
+			""")
+	List<Image> findUnreferencedByKeysForUpdate(@Param("uploaderId") Long uploaderId,
+			@Param("keys") Collection<String> keys);
+
+	/**
 	 * 업로더 본인의 미연결 이미지만 연결 상태로 바꾸고, 바뀐 행 수를 돌려준다.
 	 * 호출하는 쪽은 돌려받은 수가 요청 id 수와 같은지 확인한다(다르면 없는 이미지·남의 이미지·이미 연결된 이미지가 섞인 것).
 	 * 조건을 WHERE에 두어 같은 이미지를 두 번 연결하지 못하게 하고(InnoDB 행 잠금), 호출하는 트랜잭션 안에서 실행해야 한다.

@@ -26,6 +26,8 @@ import com.keepit.clothing.exception.ClothingException;
 import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.s3.LocalFileUploader;
+import com.keepit.image.config.FileDeletionExecutorConfig;
+import com.keepit.image.service.FileDeletionService;
 import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.Rental;
 import com.keepit.rental.entity.RentalPeriod;
@@ -58,7 +60,8 @@ import org.springframework.test.context.ActiveProfiles;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfiguration.class, JpaConfig.class, ClothingManageService.class,
-		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class,
+		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class, FileDeletionService.class,
+		FileDeletionExecutorConfig.class,
 		ClothingUpdateServiceTest.FixedClockConfig.class})
 @ActiveProfiles("test")
 class ClothingUpdateServiceTest {

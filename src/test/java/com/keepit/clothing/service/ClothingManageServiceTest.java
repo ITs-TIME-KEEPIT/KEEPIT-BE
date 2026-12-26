@@ -20,6 +20,9 @@ import com.keepit.clothing.exception.ClothingException;
 import com.keepit.global.config.ClockConfig;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.s3.LocalFileUploader;
+import com.keepit.image.config.FileDeletionExecutorConfig;
+import com.keepit.image.entity.Image;
+import com.keepit.image.service.FileDeletionService;
 import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.Rental;
 import com.keepit.rental.entity.RentalPeriod;
@@ -51,7 +54,8 @@ import org.springframework.test.context.ActiveProfiles;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfiguration.class, JpaConfig.class, ClockConfig.class, ClothingManageService.class,
-		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class})
+		OwnedClothingLoader.class, ClothingQueryService.class, LocalFileUploader.class, FileDeletionService.class,
+		FileDeletionExecutorConfig.class})
 @ActiveProfiles("test")
 class ClothingManageServiceTest {
 
@@ -221,18 +225,79 @@ class ClothingManageServiceTest {
 	}
 
 	@Test
-	@DisplayName("본인 옷을 삭제하면 deleted_at이 기록되고 사진 행은 남는다")
-	void 본인_옷_삭제() {
-		// 거래 내역·체크포인트 비교가 읽는 등록 사진 한 장을 붙여 둔다
+	@DisplayName("거래 이력이 없는 옷을 삭제하면 deleted_at이 기록되고 사진 행·이미지 행이 지워지며 파일 삭제 작업이 등록된다")
+	void 이력_없는_옷_삭제() {
+		// 이미지 업로드로 만들어진 행과 그 키를 쓰는 등록 사진을 붙여 둔다
+		String key = attachPhoto("clothes/manage/front.jpg");
+
+		manageService.delete(owner.getId(), clothing.getId());
+
+		// 옷 행은 soft delete로 남고, 사진 행·이미지 행은 지워진다. 파일은 커밋 뒤에 지우도록 작업만 생긴다
+		assertThat(deletedAtInDb()).isNotNull();
+		assertThat(countPhotos()).isZero();
+		assertThat(countImages(key)).isZero();
+		assertThat(countDeletionTasks(key)).isEqualTo(1);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = RentalStatus.class, names = {"REQUESTED", "COMPLETED", "REJECTED", "EXPIRED", "INVALIDATED",
+			"CANCELED"})
+	@DisplayName("신청을 한 번이라도 받은 옷은 상태와 관계없이 삭제해도 사진 행·이미지 행이 남고 파일 삭제 작업도 없다")
+	void 이력_있는_옷_삭제(RentalStatus status) {
+		// 거래 내역·체크포인트 비교가 읽는 등록 사진과, 삭제를 막지 않는 상태의 신청 한 건
+		String key = attachPhoto("clothes/manage/front-" + status + ".jpg");
+		persistRental(status);
+
+		manageService.delete(owner.getId(), clothing.getId());
+
+		assertThat(deletedAtInDb()).isNotNull();
+		assertThat(countPhotos()).isEqualTo(1);
+		assertThat(countImages(key)).isEqualTo(1);
+		assertThat(countDeletionTasks(key)).isZero();
+	}
+
+	@Test
+	@DisplayName("사진을 지울 때 같은 회원의 미연결 업로드와 다른 옷의 사진은 그대로 둔다")
+	void 다른_업로드_보존() {
+		// 삭제할 옷의 사진, 같은 회원이 등록 중인 미연결 업로드, 같은 회원의 다른 옷 사진
+		String target = attachPhoto("clothes/manage/target.jpg");
+		String pending = persistImage("clothes/manage/pending.jpg", null);
+		Clothing another = em.persist(Clothing.builder()
+				.owner(em.find(User.class, owner.getId())).region(em.find(Region.class, MAPO)).title("다른 옷")
+				.category(ClothingCategory.TOP).size(ClothingSize.M).totalLength(new BigDecimal("60.0"))
+				.rentalFee(10000).deliveryAvailable(false)
+				.laundryBy(LaundryBy.OWNER).laundryMethod(LaundryMethod.DRY_CLEAN)
+				.build());
+		String anotherKey = persistImage("clothes/manage/another.jpg", LocalDateTime.of(2026, 12, 6, 9, 0));
+		em.persist(ClothingPhoto.builder().clothing(another)
+				.photoPart(PhotoPart.FRONT).imageKey(anotherKey).sortOrder(0)
+				.serverReceivedAt(LocalDateTime.of(2026, 12, 6, 9, 0)).build());
+		flushAndClear();
+
+		manageService.delete(owner.getId(), clothing.getId());
+
+		// 삭제한 옷의 사진만 지워지고 나머지 두 이미지는 행도 남고 파일 삭제 작업도 없다
+		assertThat(countImages(target)).isZero();
+		assertThat(countImages(pending)).isEqualTo(1);
+		assertThat(countImages(anotherKey)).isEqualTo(1);
+		assertThat(countDeletionTasks(pending)).isZero();
+		assertThat(countDeletionTasks(anotherKey)).isZero();
+	}
+
+	@Test
+	@DisplayName("사진 행만 있고 이미지 행이 없는 옷도 삭제되고, 파일 삭제 작업은 이미지 행이 있던 키만 만든다")
+	void 이미지_행_없는_사진() {
+		// 이미지 업로드를 거치지 않은 예전 데이터처럼 사진 행만 둔다
 		em.persist(ClothingPhoto.builder().clothing(em.find(Clothing.class, clothing.getId()))
-				.photoPart(PhotoPart.FRONT).imageKey("clothes/manage/front.jpg").sortOrder(0)
+				.photoPart(PhotoPart.FRONT).imageKey("clothes/manage/legacy.jpg").sortOrder(0)
 				.serverReceivedAt(LocalDateTime.of(2026, 12, 6, 9, 0)).build());
 		flushAndClear();
 
 		manageService.delete(owner.getId(), clothing.getId());
 
 		assertThat(deletedAtInDb()).isNotNull();
-		assertThat(countPhotos()).isEqualTo(1);
+		assertThat(countPhotos()).isZero();
+		assertThat(countDeletionTasks("clothes/manage/legacy.jpg")).isZero();
 	}
 
 	@Test
@@ -353,6 +418,42 @@ class ClothingManageServiceTest {
 		return ((Number) em.getEntityManager()
 				.createNativeQuery("select count(*) from clothing_photos where clothing_id = ?")
 				.setParameter(1, clothing.getId())
+				.getSingleResult()).longValue();
+	}
+
+	/** 업로드로 만든 이미지 행(연결 시각 있음)과 그 키를 쓰는 이 옷의 등록 사진을 만들고 키를 돌려준다. */
+	private String attachPhoto(String key) {
+		LocalDateTime at = LocalDateTime.of(2026, 12, 6, 9, 0);
+		persistImage(key, at);
+		em.persist(ClothingPhoto.builder().clothing(em.find(Clothing.class, clothing.getId()))
+				.photoPart(PhotoPart.FRONT).imageKey(key).sortOrder(0).serverReceivedAt(at).build());
+		flushAndClear();
+		return key;
+	}
+
+	/** 옷 주인이 올린 이미지 행을 만든다. linkedAt이 null이면 아직 등록하지 않은 업로드다. */
+	private String persistImage(String key, LocalDateTime linkedAt) {
+		Image image = em.persist(Image.builder().uploader(em.find(User.class, owner.getId())).imageKey(key)
+				.serverReceivedAt(LocalDateTime.of(2026, 12, 6, 9, 0)).build());
+		if (linkedAt != null) {
+			em.flush();
+			em.getEntityManager().createNativeQuery("update images set linked_at = ? where id = ?")
+					.setParameter(1, linkedAt).setParameter(2, image.getId()).executeUpdate();
+		}
+		return key;
+	}
+
+	private long countImages(String key) {
+		return ((Number) em.getEntityManager()
+				.createNativeQuery("select count(*) from images where image_key = ?")
+				.setParameter(1, key)
+				.getSingleResult()).longValue();
+	}
+
+	private long countDeletionTasks(String key) {
+		return ((Number) em.getEntityManager()
+				.createNativeQuery("select count(*) from file_deletion_tasks where image_key = ?")
+				.setParameter(1, key)
 				.getSingleResult()).longValue();
 	}
 
