@@ -34,6 +34,8 @@ public final class PushMessageFactory {
 					"이 신청으로는 거래를 진행할 수 없어요.", messageData);
 			case EXPIRED -> new PushMessage("대여 신청이 만료됐어요",
 					"응답 기한이 지나 신청이 자동으로 종료됐어요.", messageData);
+			case ADMIN_STATUS_CHANGED -> new PushMessage("신고 처리 결과가 나왔어요",
+					"거래 상세에서 결과를 확인해 주세요.", messageData);
 			default -> throw new IllegalArgumentException("푸시 발송을 지원하지 않는 알림 유형입니다.");
 		};
 	}
