@@ -43,6 +43,8 @@ public class SecurityConfig {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers(PUBLIC_OR_REGISTRATION).permitAll()
+						// 운영자 전용 API. 권한은 요청마다 DB의 회원 역할로 다시 판정한다(JwtAuthenticationFilter).
+						.requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 						.anyRequest().authenticated())
 				.exceptionHandling(e -> e
 						.authenticationEntryPoint(jwtAuthenticationEntryPoint)
