@@ -17,7 +17,12 @@ public enum ReportErrorCode implements BaseResponseCode {
 
 	REPORT_CONTENT_REQUIRED("REPORT_400_1", HttpStatus.BAD_REQUEST, "기타를 선택하면 어떤 문제인지 적어 주세요."),
 
-	REPORT_STATUS_NOT_REPORTABLE("REPORT_409_1", HttpStatus.CONFLICT, "아직 신고할 수 없는 거래입니다.");
+	REPORT_STATUS_NOT_REPORTABLE("REPORT_409_1", HttpStatus.CONFLICT, "아직 신고할 수 없는 거래입니다."),
+
+	REPORT_NOT_FOUND("REPORT_404_1", HttpStatus.NOT_FOUND, "신고를 찾을 수 없습니다."),
+
+	REPORT_STATUS_NOT_CHANGEABLE("REPORT_409_2", HttpStatus.CONFLICT,
+			"이미 처리가 끝났거나 되돌릴 수 없는 신고입니다.");
 
 	private final String code;
 	private final HttpStatus httpStatus;
