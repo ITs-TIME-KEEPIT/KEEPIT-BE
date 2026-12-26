@@ -190,13 +190,15 @@ public class ClothingController {
 	@Operation(summary = "옷 삭제 (MYP-610)",
 			description = "등록자 본인만 삭제할 수 있다(아니면 CLOTHING_403_1). 없거나 이미 삭제된 옷은 CLOTHING_404_1. "
 					+ "수락 이후 반납 확인 전인 거래가 있으면 CLOTHING_409_1. "
-					+ "삭제하면 목록·상세에서 빠지고 새 대여 신청을 받지 않는다. 거래 내역·체크포인트의 옷 정보와 사진은 계속 보인다.")
+					+ "삭제하면 목록·상세에서 빠지고 새 대여 신청을 받지 않는다. "
+					+ "신청을 한 번이라도 받은 옷은 거래 내역·체크포인트의 옷 정보와 사진이 계속 보인다. "
+					+ "신청을 받은 적이 없는 옷은 등록 사진도 함께 지운다.")
 	@DeleteMapping("/{clothesId}")
 	public SuccessResponse<Void> delete(
 			// 로그인한 회원 id. 인증이 없거나 프로필 미완료면 보안 필터에서 먼저 401·403으로 끝난다
 			@AuthenticationPrincipal Long userId,
 			@PathVariable Long clothesId) {
-		// 본인 옷·진행 중 거래를 확인한 뒤 삭제 시각을 기록한다. 응답 data는 없다
+		// 본인 옷·진행 중 거래를 확인한 뒤 삭제 시각을 기록하고, 거래 이력이 없으면 사진도 정리한다. 응답 data는 없다
 		clothingManageService.delete(userId, clothesId);
 		return SuccessResponse.ok();
 	}

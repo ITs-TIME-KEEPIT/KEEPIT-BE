@@ -21,6 +21,9 @@ import com.keepit.clothing.repository.ClothingColorRepository;
 import com.keepit.clothing.repository.ClothingPhotoRepository;
 import com.keepit.clothing.repository.ClothingRepository;
 import com.keepit.clothing.repository.ClothingUnavailablePeriodRepository;
+import com.keepit.image.entity.Image;
+import com.keepit.image.repository.ImageRepository;
+import com.keepit.image.service.FileDeletionService;
 import com.keepit.region.entity.Region;
 import com.keepit.region.repository.RegionRepository;
 import java.time.Clock;
@@ -52,6 +55,8 @@ public class ClothingManageService {
 	private final ClothingPhotoRepository photoRepository;
 	private final ClothingUnavailablePeriodRepository unavailablePeriodRepository;
 	private final RegionRepository regionRepository;
+	private final ImageRepository imageRepository;
+	private final FileDeletionService fileDeletionService;
 	private final Clock clock;
 
 	/**
@@ -70,14 +75,18 @@ public class ClothingManageService {
 
 	/**
 	 * 옷 삭제(soft delete). 진행 중 거래가 있으면 CLOTHING_409_1, 이미 삭제된 옷은 CLOTHING_404_1.
-	 * 사진 행과 이미지 파일은 남긴다(거래 내역·체크포인트 비교가 계속 읽는다).
+	 * 옷 행은 삭제 시각만 기록하고 남긴다.
 	 *
-	 * <p>READ_COMMITTED: 옷 행 잠금을 얻은 뒤의 거래 조회가, 잠금을 기다리는 동안 커밋된 수락을 반드시 보게 한다
+	 * <p>사진(#104): 거래 이력(상태와 무관하게 신청 행이 하나라도 있음)이 없으면 등록 사진 행·이미지 행을 지우고
+	 * 파일은 커밋 뒤에 지운다. 이력이 있으면 거래 내역·체크포인트 비교가 계속 읽으므로 남긴다.
+	 * 이력 기준은 회원 탈퇴 정리(#88)와 같다.
+	 *
+	 * <p>READ_COMMITTED: 옷 행 잠금을 얻은 뒤의 거래 조회가, 잠금을 기다리는 동안 커밋된 수락·신청을 반드시 보게 한다
 	 * (대여 파트 수락·신청과 같은 격리 수준).
 	 */
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public void delete(Long userId, Long clothesId) {
-		// 옷 행 잠금 + 삭제·본인 확인. 같은 옷의 수락·전달 등은 이 트랜잭션이 끝날 때까지 기다린다
+		// 옷 행 잠금 + 삭제·본인 확인. 같은 옷의 신청·수락·전달 등은 이 트랜잭션이 끝날 때까지 기다린다
 		Clothing clothing = ownedClothingLoader.lockOwned(userId, clothesId);
 
 		// 수락 이후 반납 확인 전인 거래가 있으면 삭제하지 않는다
@@ -85,8 +94,41 @@ public class ClothingManageService {
 			throw new ClothingException(ClothingErrorCode.CLOTHING_IN_PROGRESS_RENTAL);
 		}
 
-		// 삭제 시각만 기록한다. 목록·상세에서 빠지고 새 대여 신청도 막힌다
+		// 삭제 시각을 기록한다. 목록·상세에서 빠지고 새 대여 신청도 막힌다
 		clothing.delete(LocalDateTime.now(clock));
+
+		// 거래 이력이 없는 옷만 사진을 정리한다. 옷 행을 잠근 뒤라 그사이 새 신청이 생기지 않는다
+		List<Long> target = List.of(clothing.getId());
+		if (clothingRepository.findIdsWithRentalHistory(target).isEmpty()) {
+			deletePhotos(userId, target);
+		}
+	}
+
+	/**
+	 * 이 옷의 등록 사진 행과 그 키의 이미지 행을 지우고, 파일 삭제 작업을 등록한다(#104).
+	 * 회원의 다른 업로드(등록 중인 미연결 사진, 다른 옷 사진)는 이 옷의 사진 키로만 고르므로 건드리지 않는다.
+	 */
+	private void deletePhotos(Long userId, List<Long> clothingIds) {
+		// 이 옷의 사진 키를 모은다. 사진이 없으면 할 일이 없다
+		List<String> keys = photoRepository.findAllOfClothing(clothingIds.get(0)).stream()
+				.map(ClothingPhoto::getImageKey)
+				.toList();
+		if (keys.isEmpty()) {
+			return;
+		}
+
+		// 등록 사진 행을 먼저 지워야 아래 조회에서 이 옷의 사진이 "참조 중"으로 잡히지 않는다
+		photoRepository.deleteByClothingIds(clothingIds);
+
+		// 그 키 중 다른 곳(옷·거래 사진, 영수증)에서 쓰지 않는 이미지 행만 id 순으로 잠가 지운다
+		List<Image> unused = imageRepository.findUnreferencedByKeysForUpdate(userId, keys);
+		if (unused.isEmpty()) {
+			return;
+		}
+		imageRepository.deleteAllByIdInBatch(unused.stream().map(Image::getId).toList());
+
+		// 파일은 이 트랜잭션이 커밋된 뒤에만 지운다. 롤백되면 파일도 남는다(실패분은 재시도 스케줄러가 맡음)
+		fileDeletionService.register(unused.stream().map(Image::getImageKey).toList());
 	}
 
 	/**
