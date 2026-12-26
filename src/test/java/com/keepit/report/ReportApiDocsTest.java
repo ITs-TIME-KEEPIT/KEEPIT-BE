@@ -64,6 +64,30 @@ class ReportApiDocsTest {
 		assertThat(schemas.at("/RentalIdResponse/properties/rentalId").isMissingNode()).isFalse();
 	}
 
+	@Test
+	void 운영자_신고_처리_API가_문서에_있고_스키마가_겹치지_않는다() throws Exception {
+		JsonNode document = apiDocs();
+
+		// 목록 조회와 상태 변경 두 엔드포인트가 문서에 있다.
+		assertThat(document.at("/paths/~1api~1v1~1admin~1reports/get").isMissingNode())
+				.as("운영자 신고 목록 엔드포인트가 문서에 없다").isFalse();
+		JsonNode patch = document.at("/paths/~1api~1v1~1admin~1reports~1{reportId}/patch");
+		assertThat(patch.isMissingNode()).as("운영자 신고 처리 엔드포인트가 문서에 없다").isFalse();
+
+		// 운영자가 고를 수 있는 상태는 검토 중과 종결 둘뿐이다. 접수로는 되돌릴 수 없다.
+		JsonNode request = document.at("/components/schemas/ReportStatusUpdateRequest");
+		assertThat(request.at("/properties/status/enum").valueStream().map(JsonNode::asString))
+				.containsExactly("REVIEWING", "RESOLVED");
+		assertThat(request.at("/required").valueStream().map(JsonNode::asString))
+				.containsExactly("status");
+
+		// 신고 접수 응답(ReportIdResponse)과 섞이지 않은 전용 스키마로 남는다.
+		JsonNode schemas = document.at("/components/schemas");
+		assertThat(schemas.at("/AdminReportResponse/properties/reportId").isMissingNode()).isFalse();
+		assertThat(schemas.at("/AdminReportResponse/properties/resolvedAt").isMissingNode()).isFalse();
+		assertThat(schemas.at("/SuccessResponseListAdminReportResponse").isMissingNode()).isFalse();
+	}
+
 	private JsonNode apiDocs() throws Exception {
 		byte[] body = mvc.perform(get("/v3/api-docs"))
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
