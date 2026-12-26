@@ -51,7 +51,7 @@ public class Report extends BaseTimeEntity {
 	@Column(nullable = false, length = 30)
 	private ReportType type;
 
-	/** 어디에 어떤 문제가 있는지 적은 상세 내용. 화면에서 선택 항목이라 비어 있을 수 있다(V10). */
+	/** 어디에 어떤 문제가 있는지 적은 상세 내용. 화면에서 선택 항목이라 비어 있을 수 있다(V13). */
 	@Column(columnDefinition = "TEXT")
 	private String content;
 

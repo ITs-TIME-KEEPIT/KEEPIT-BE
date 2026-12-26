@@ -32,7 +32,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /**
  * 신고가 실제 MySQL(Testcontainers)에 저장되는지 확인한다.
- * 특히 상세 내용은 선택 항목이라 V10 마이그레이션으로 NULL을 허용했는지 여기서 드러난다.
+ * 특히 상세 내용은 선택 항목이라 V13 마이그레이션으로 NULL을 허용했는지 여기서 드러난다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
