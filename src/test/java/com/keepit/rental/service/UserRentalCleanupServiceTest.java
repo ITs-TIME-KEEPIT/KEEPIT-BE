@@ -13,6 +13,7 @@ import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.global.config.JpaConfig;
 import com.keepit.global.exception.BaseException;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.region.entity.Region;
 import com.keepit.rental.entity.ActorType;
 import com.keepit.rental.entity.RejectReason;
@@ -41,6 +42,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /** 회원 탈퇴 트랜잭션 안에서 하는 거래·신고 조회와 신청 종료를 실제 MySQL에서 확인한다. */
 @DataJpaTest
@@ -54,6 +56,7 @@ class UserRentalCleanupServiceTest {
 	@Autowired private TestEntityManager em;
 	@Autowired private JdbcTemplate jdbc;
 	@Autowired private UserRentalCleanupService service;
+	@MockitoBean private NotificationService notificationService;
 
 	private User owner;
 	private User borrower;

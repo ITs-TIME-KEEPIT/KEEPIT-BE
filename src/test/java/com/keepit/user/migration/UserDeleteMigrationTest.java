@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.keepit.support.SharedMySqlContainer;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
@@ -18,18 +19,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.mysql.MySQLContainer;
 
-@Testcontainers
 class UserDeleteMigrationTest {
 
 	private static final int DUPLICATE_KEY = 1062;
 	private static final int CHECK_VIOLATION = 3819;
 
-	@Container
-	private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
 	private static JdbcTemplate jdbc;
 	private static Map<String, Object> activeBefore;
 	private static Map<String, Object> deletedBefore;
@@ -38,7 +33,9 @@ class UserDeleteMigrationTest {
 	@BeforeAll
 	static void migrateExistingUsers() {
 		// 전용 DB를 V9까지 올리고 기본 지역과 다른 지역을 쓰는 두 회원을 준비한다.
-		var dataSource = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+		var database = SharedMySqlContainer.createDatabase();
+		var dataSource = new DriverManagerDataSource(database.getJdbcUrl(), database.getUsername(),
+				database.getPassword());
 		Flyway.configure().dataSource(dataSource).target("9").load().migrate();
 		jdbc = new JdbcTemplate(dataSource);
 		jdbc.update("""

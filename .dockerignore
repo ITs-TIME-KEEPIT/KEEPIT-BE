@@ -9,4 +9,6 @@ nginx
 *.md
 .env
 .env.*
+# Firebase 서비스 계정 키
+**/*firebase*.json
 docker-compose*.yml

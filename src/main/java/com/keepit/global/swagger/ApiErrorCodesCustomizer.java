@@ -37,6 +37,7 @@ public class ApiErrorCodesCustomizer implements OperationCustomizer {
 		Collections.addAll(codes, annotation.global());
 		Collections.addAll(codes, annotation.user());
 		Collections.addAll(codes, annotation.rental());
+		Collections.addAll(codes, annotation.notification());
 
 		// 코드 문자열 오타나 선언 누락이 있으면 응답을 만들기 전에 문서 생성을 중단한다.
 		Map<String, ApiErrorCodes.Detail> detailsByCode = new HashMap<>();

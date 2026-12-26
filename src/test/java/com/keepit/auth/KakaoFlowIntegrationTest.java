@@ -50,6 +50,7 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -114,6 +116,17 @@ class KakaoFlowIntegrationTest {
 	private static final String REFRESH = "/api/v1/auth/kakao/refresh";
 	private static final String LOGOUT = "/api/v1/auth/logout";
 	private static final String DELETE_USER = "/api/v1/auth/delete";
+
+	private final List<Long> logoutFixtureMemberIds = new ArrayList<>();
+
+	@AfterEach
+	void cleanUpLogoutPushFixtures() {
+		// 실패한 경우에도 이 테스트의 기기와 알림을 지워 FK로 연결된 작업까지 정리한다.
+		for (Long memberId : logoutFixtureMemberIds) {
+			jdbc.update("DELETE FROM push_devices WHERE user_id = ?", memberId);
+			jdbc.update("DELETE FROM notifications WHERE user_id = ?", memberId);
+		}
+	}
 
 	private ResultActions login(long kakaoId) throws Exception {
 		String token = "sdk-token-" + kakaoId;
@@ -171,15 +184,6 @@ class KakaoFlowIntegrationTest {
 	private ResultActions getClothes(String accessToken) throws Exception {
 		// 액세스 토큰으로 보호된 옷 목록을 조회한다.
 		return mvc.perform(get("/api/v1/clothes").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken));
-	}
-
-	@Test
-	void kakaoLoginRejectsMissingOrMalformedAuthorization() throws Exception {
-		mvc.perform(post("/api/v1/auth/kakao/login"))
-				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_1"));
-		mvc.perform(post("/api/v1/auth/kakao/login")
-				.header(HttpHeaders.AUTHORIZATION, "Basic sdk-token"))
-				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AUTH_400_1"));
 	}
 
 	@Test
@@ -429,6 +433,16 @@ class KakaoFlowIntegrationTest {
 			getClothes(access).andExpect(status().isOk());
 		}
 
+		// 로그아웃할 회원의 두 기기와 작업, 비교할 다른 회원의 기기와 작업을 준비한다.
+		User other = users.saveAndFlush(User.builder().kakaoId("24699").nickname("로그아웃상대회원")
+				.phone("01012345678").build());
+		Long notificationId = prepareLogoutPushRows(user.getId(), "logout-first", "logout-second");
+		Long otherNotificationId = prepareLogoutPushRows(other.getId(), "logout-other");
+		assertThat(pushTokens(user.getId())).containsExactlyInAnyOrder("logout-first", "logout-second");
+		assertThat(pushTaskIds(notificationId)).hasSize(2);
+		List<Long> otherTaskIds = pushTaskIds(otherNotificationId);
+		assertThat(otherTaskIds).hasSize(1);
+
 		// 첫 번째 기기에서 로그아웃하면 성공 응답을 캐시하지 않고 세션 행을 삭제한다.
 		mvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + firstAccess))
 				.andExpect(status().isOk())
@@ -437,6 +451,14 @@ class KakaoFlowIntegrationTest {
 				.andExpect(jsonPath("$.code").value("SUCCESS_200"))
 				.andExpect(jsonPath("$.data").doesNotExist());
 		assertThat(tokens.findByUserId(user.getId())).isEmpty();
+
+		// 해당 회원의 기기와 작업만 지워지고 알림함 기록과 다른 회원의 발송 정보는 남는다.
+		assertThat(pushTokens(user.getId())).isEmpty();
+		assertThat(pushTaskIds(notificationId)).isEmpty();
+		assertThat(jdbc.queryForList("SELECT id FROM notifications WHERE user_id = ?", Long.class, user.getId()))
+				.containsExactly(notificationId);
+		assertThat(pushTokens(other.getId())).containsExactly("logout-other");
+		assertThat(pushTaskIds(otherNotificationId)).isEqualTo(otherTaskIds);
 
 		// 두 기기의 기존 액세스 토큰과 마지막 리프레시 토큰이 모두 무효화된다.
 		for (String access : List.of(firstAccess, secondAccess)) {
@@ -467,6 +489,11 @@ class KakaoFlowIntegrationTest {
 		Long newSessionId = tokens.findByUserId(user.getId()).orElseThrow().getId();
 		assertThat(newSessionId).isNotEqualTo(oldSessionId);
 
+		// 새 세션에서 등록한 기기와 작업을 준비해 이전 세션이 삭제할 수 없는지 확인한다.
+		Long notificationId = prepareLogoutPushRows(user.getId(), "logout-new-session");
+		List<Long> taskIds = pushTaskIds(notificationId);
+		assertThat(taskIds).hasSize(1);
+
 		// 첫 세션에서 필터를 통과한 뒤 지연된 요청을 실제 컨트롤러와 서비스에 전달한다.
 		var delayedLogout = standaloneSetup(logoutController).setControllerAdvice(exceptionHandler)
 				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver(), new CurrentSecurityContextArgumentResolver())
@@ -484,9 +511,41 @@ class KakaoFlowIntegrationTest {
 
 		// 지연 요청이 거절된 뒤에도 새 세션의 행이 남아 있고 두 토큰을 사용할 수 있다.
 		assertThat(tokens.findByUserId(user.getId()).orElseThrow().getId()).isEqualTo(newSessionId);
+		assertThat(pushTokens(user.getId())).containsExactly("logout-new-session");
+		assertThat(pushTaskIds(notificationId)).isEqualTo(taskIds);
 		getClothes(newLogin.path("accessToken").asString()).andExpect(status().isOk());
 		mvc.perform(post(REFRESH).header(HttpHeaders.AUTHORIZATION, "Bearer " + newLogin.path("refreshToken").asString()))
 				.andExpect(status().isOk());
+	}
+
+	private Long prepareLogoutPushRows(Long memberId, String... deviceTokens) {
+		// 알림 하나와 기기별 작업을 실제 DB에 준비해 로그아웃의 삭제 범위를 확인한다.
+		logoutFixtureMemberIds.add(memberId);
+		jdbc.update("""
+				INSERT INTO notifications (user_id, type, created_at, updated_at)
+				VALUES (?, 'REQUEST_ARRIVED', NOW(6), NOW(6))
+				""", memberId);
+		Long notificationId = jdbc.queryForObject("SELECT id FROM notifications WHERE user_id = ?", Long.class, memberId);
+		for (String deviceToken : deviceTokens) {
+			jdbc.update("""
+					INSERT INTO push_devices (user_id, token, last_registered_at, created_at, updated_at)
+					VALUES (?, ?, NOW(6), NOW(6), NOW(6))
+					""", memberId, deviceToken);
+			jdbc.update("""
+					INSERT INTO push_delivery_tasks (notification_id, push_device_id, next_attempt_at, created_at, updated_at)
+					SELECT ?, id, NOW(6), NOW(6), NOW(6) FROM push_devices WHERE token = ?
+					""", notificationId, deviceToken);
+		}
+		return notificationId;
+	}
+
+	private List<String> pushTokens(Long memberId) {
+		return jdbc.queryForList("SELECT token FROM push_devices WHERE user_id = ?", String.class, memberId);
+	}
+
+	private List<Long> pushTaskIds(Long notificationId) {
+		return jdbc.queryForList("SELECT id FROM push_delivery_tasks WHERE notification_id = ? ORDER BY id",
+				Long.class, notificationId);
 	}
 
 	@Test

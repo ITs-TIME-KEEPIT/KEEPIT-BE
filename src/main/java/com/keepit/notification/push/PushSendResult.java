@@ -1,0 +1,21 @@
+package com.keepit.notification.push;
+
+import java.time.Instant;
+
+/** 발송 호출의 결과를 처리 정책에 필요한 값으로 한정한다. */
+public sealed interface PushSendResult {
+
+	record Sent() implements PushSendResult {
+	}
+
+	// FCM에서 명시적으로 등록 해제된 기기만 식별한다.
+	record Unregistered() implements PushSendResult {
+	}
+
+	record PermanentFailure(String errorCode) implements PushSendResult {
+	}
+
+	// Retry-After를 사용할 수 없으면 retryAfter는 null이다.
+	record RetryableFailure(String errorCode, Instant retryAfter) implements PushSendResult {
+	}
+}

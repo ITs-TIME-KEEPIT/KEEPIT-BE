@@ -16,6 +16,8 @@ DOTENV_CONTEXT = "Application=keepit-dev"
 REQUIRED_ENV = (
     "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "AWS_REGION", "AWS_S3_BUCKET",
     "KAKAO_ADMIN_KEY",
+    # 서비스 계정 키 JSON 전체. 빠지면 푸시가 꺼진 채 배포되므로 필수로 검사한다.
+    "FIREBASE_SERVICE_ACCOUNT",
 )
 # Terraform aws_volume_attachment.mysql_data의 장치 이름과 EC2 안의 마운트 위치.
 MYSQL_DEVICE_NAME = "/dev/sdf"

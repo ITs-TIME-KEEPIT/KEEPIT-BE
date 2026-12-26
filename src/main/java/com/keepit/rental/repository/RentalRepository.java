@@ -21,6 +21,15 @@ public interface RentalRepository extends JpaRepository<Rental, Long> {
 			""")
 	List<Long> findRequestedClothingIdsByBorrowerId(@Param("borrowerId") Long borrowerId);
 
+	/** 탈퇴가 대기 신청을 종료하며 알림을 저장할 상대 회원. 만료 전후와 무관하게 넓게 모아 함께 잠근다. */
+	@Query("""
+			select distinct case when r.owner.id = :userId then r.borrower.id else r.owner.id end
+			from Rental r
+			where (r.owner.id = :userId or r.borrower.id = :userId)
+			  and r.status = com.keepit.rental.entity.RentalStatus.REQUESTED
+			""")
+	List<Long> findPendingCounterpartIds(@Param("userId") Long userId);
+
 	/** 옷 주인과 대여자 중 어느 쪽으로든 참여한 거래가 지정한 상태에 있는지 확인한다. */
 	@Query("""
 			select count(r) > 0 from Rental r

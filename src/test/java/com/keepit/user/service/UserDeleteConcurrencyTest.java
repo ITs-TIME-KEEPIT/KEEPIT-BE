@@ -3,6 +3,7 @@ package com.keepit.user.service;
 import static com.keepit.image.FileDeletionTestSupport.awaitFileDeletions;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -55,6 +56,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -168,6 +170,10 @@ class UserDeleteConcurrencyTest {
 			jdbc.update("DELETE FROM file_deletion_tasks WHERE image_key = ?", key);
 		}
 		for (Long id : memberIds) {
+			// 해당 회원의 발송 작업과 기기를 먼저 지우고 대여를 참조하는 알림도 정리한다.
+			jdbc.update("DELETE FROM push_delivery_tasks WHERE push_device_id IN (SELECT id FROM push_devices WHERE user_id = ?)",
+					id);
+			jdbc.update("DELETE FROM push_devices WHERE user_id = ?", id);
 			jdbc.update("DELETE FROM notifications WHERE user_id = ?", id);
 		}
 		for (Long id : memberIds) {
@@ -199,6 +205,8 @@ class UserDeleteConcurrencyTest {
 		tx.executeWithoutResult(status -> {
 			assertMember(departing, "ACTIVE");
 			assertRental(rentalId, "ACCEPTED");
+			// 탈퇴가 거절됐으므로 최초 신청과 수락 알림만 남아야 한다.
+			assertRentalNotifications(rentalId, tuple(owner.id(), "REQUEST_ARRIVED"), tuple(borrower.id(), "ACCEPTED"));
 		});
 	}
 
@@ -215,6 +223,12 @@ class UserDeleteConcurrencyTest {
 		tx.executeWithoutResult(status -> {
 			assertMember(departing, "DELETED");
 			assertRental(rentalId, ownerLeaves ? "INVALIDATED" : "CANCELED");
+			// 탈퇴가 먼저 커밋된 경우 남은 상대방만 해당 종료 알림을 받는다.
+			if (ownerLeaves) {
+				assertRentalNotifications(rentalId, tuple(borrower.id(), "INVALIDATED"));
+			} else {
+				assertRentalNotifications(rentalId, tuple(owner.id(), "REQUEST_ARRIVED"), tuple(owner.id(), "CANCELED"));
+			}
 		});
 	}
 
@@ -231,6 +245,8 @@ class UserDeleteConcurrencyTest {
 		tx.executeWithoutResult(status -> {
 			assertMember(departing, "ACTIVE");
 			assertRental(rentalId, "ACCEPTED");
+			// 실패한 탈퇴가 만들었던 종료 알림은 롤백되고 이후 수락 알림은 커밋된다.
+			assertRentalNotifications(rentalId, tuple(owner.id(), "REQUEST_ARRIVED"), tuple(borrower.id(), "ACCEPTED"));
 		});
 	}
 
@@ -247,6 +263,12 @@ class UserDeleteConcurrencyTest {
 		tx.executeWithoutResult(status -> {
 			assertMember(departing, "DELETED");
 			assertRental(rentalId, cancel ? "CANCELED" : "REJECTED");
+			// 먼저 받은 취소 또는 거절 알림은 그 수신자가 탈퇴할 때만 함께 지워진다.
+			if (cancel) {
+				assertRentalNotifications(rentalId);
+			} else {
+				assertRentalNotifications(rentalId, tuple(owner.id(), "REQUEST_ARRIVED"));
+			}
 		});
 	}
 
@@ -263,6 +285,12 @@ class UserDeleteConcurrencyTest {
 		tx.executeWithoutResult(status -> {
 			assertMember(departing, "DELETED");
 			assertRental(rentalId, cancel ? "INVALIDATED" : "CANCELED");
+			// 뒤늦은 취소·거절로 상대방에게 알림이 중복 생성되지 않아야 한다.
+			if (cancel) {
+				assertRentalNotifications(rentalId, tuple(borrower.id(), "INVALIDATED"));
+			} else {
+				assertRentalNotifications(rentalId, tuple(owner.id(), "REQUEST_ARRIVED"), tuple(owner.id(), "CANCELED"));
+			}
 		});
 	}
 
@@ -303,6 +331,8 @@ class UserDeleteConcurrencyTest {
 			assertMember(borrower, "DELETED");
 			Long rentalId = jdbc.queryForObject("SELECT id FROM rentals WHERE clothing_id = ?", Long.class, clothingId);
 			assertRental(rentalId, "CANCELED");
+			// 새 신청과 탈퇴에 따른 취소가 모두 같은 옷 주인의 알림함에 남는다.
+			assertRentalNotifications(rentalId, tuple(owner.id(), "REQUEST_ARRIVED"), tuple(owner.id(), "CANCELED"));
 		});
 	}
 
@@ -525,13 +555,16 @@ class UserDeleteConcurrencyTest {
 	}
 
 	private void assertMember(Member member, String expected) {
-		// 탈퇴 상태와 로그인 행이 같은 트랜잭션에서 함께 바뀌었는지 확인한다.
+		// 탈퇴 상태, 세션, 기기가 커밋 또는 롤백 결과에 맞게 남는지 확인한다.
 		assertThat(jdbc.queryForObject("SELECT status FROM users WHERE id = ?", String.class, member.id())).isEqualTo(expected);
 		List<Long> sessions = jdbc.queryForList("SELECT id FROM refresh_tokens WHERE user_id = ?", Long.class, member.id());
+		List<String> devices = jdbc.queryForList("SELECT token FROM push_devices WHERE user_id = ?", String.class, member.id());
 		if (expected.equals("DELETED")) {
 			assertThat(sessions).isEmpty();
+			assertThat(devices).isEmpty();
 		} else {
 			assertThat(sessions).containsExactly(member.sessionId());
+			assertThat(devices).containsExactly(deviceToken(member.id()));
 		}
 	}
 
@@ -544,6 +577,14 @@ class UserDeleteConcurrencyTest {
 		assertThat(rentalStatus(rentalId)).isEqualTo(expected);
 		assertThat(jdbc.queryForList("SELECT to_status FROM rental_status_logs WHERE rental_id = ? ORDER BY id",
 				String.class, rentalId)).containsExactly("REQUESTED", expected);
+	}
+
+	private void assertRentalNotifications(Long rentalId, Tuple... expected) {
+		// 같은 대여의 알림을 수신자와 타입별로 비교해 중복과 잘못된 대상도 잡는다.
+		assertThat(jdbc.query("""
+				SELECT user_id, type FROM notifications WHERE rental_id = ?
+				""", (row, index) -> tuple(row.getLong("user_id"), row.getString("type")), rentalId))
+				.containsExactlyInAnyOrder(expected);
 	}
 
 	private void assertNoClothingOrImages() {
@@ -565,7 +606,17 @@ class UserDeleteConcurrencyTest {
 				.nickname(nickname).phone("01012345678").build());
 		memberIds.add(user.getId());
 		members.login(user.getKakaoId());
+
+		// 경합 결과에 따라 등록 기기가 삭제되거나 보존되는지 볼 수 있게 회원마다 한 건을 준비한다.
+		jdbc.update("""
+				INSERT INTO push_devices (user_id, token, last_registered_at, created_at, updated_at)
+				VALUES (?, ?, NOW(6), NOW(6), NOW(6))
+				""", user.getId(), deviceToken(user.getId()));
 		return new Member(user.getId(), kakaoId, tokens.findByUserId(user.getId()).orElseThrow().getId());
+	}
+
+	private String deviceToken(Long memberId) {
+		return "delete-race-device-" + memberId;
 	}
 
 	private Long clothing(Member lender) {
