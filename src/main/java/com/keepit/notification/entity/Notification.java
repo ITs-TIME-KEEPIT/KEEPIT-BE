@@ -22,7 +22,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * 사용자 알림. 대여와 무관한 알림(ADMIN_STATUS_CHANGED 등)은 rental이 null.
+ * 사용자 알림. 대여와 무관한 알림은 rental이 null.
+ * ADMIN_STATUS_CHANGED는 신고 결과처럼 거래에 딸린 경우 rental을 함께 담는다.
  */
 @Getter
 @Entity

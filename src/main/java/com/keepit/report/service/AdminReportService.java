@@ -1,5 +1,8 @@
 package com.keepit.report.service;
 
+import com.keepit.notification.entity.NotificationType;
+import com.keepit.notification.service.NotificationService;
+import com.keepit.rental.entity.Rental;
 import com.keepit.report.dto.AdminReportResponse;
 import com.keepit.report.entity.Report;
 import com.keepit.report.entity.ReportStatus;
@@ -27,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AdminReportService {
 
 	private final ReportRepository reportRepository;
+	private final NotificationService notificationService;
 	private final Clock clock;
 
 	/**
@@ -53,7 +57,23 @@ public class AdminReportService {
 
 		// 전이 규칙과 종결 시각 기록은 엔티티가 맡는다.
 		report.moveTo(status, adminNote, LocalDateTime.now(clock));
+
+		// 종결했을 때만 알린다. 검토 중은 운영자가 보기 시작했다는 표시일 뿐이라 알릴 게 없다.
+		if (status == ReportStatus.RESOLVED) {
+			notifyBothSides(report.getRental());
+		}
 		return AdminReportResponse.from(report);
+	}
+
+	/**
+	 * 신고 결과를 거래 양쪽에 알린다. 신고한 쪽도 상대도 결과를 알아야 하기 때문이다.
+	 *
+	 * <p>처리 메모는 담지 않는다. 잠금 화면 문구는 알림 종류로만 정해지는데(PushMessageFactory),
+	 * 운영자가 적은 내용에는 상대방 사정이 들어갈 수 있어 그대로 띄우지 않는다.
+	 */
+	private void notifyBothSides(Rental rental) {
+		notificationService.notifyRental(rental.getOwner(), rental, NotificationType.ADMIN_STATUS_CHANGED);
+		notificationService.notifyRental(rental.getBorrower(), rental, NotificationType.ADMIN_STATUS_CHANGED);
 	}
 
 }

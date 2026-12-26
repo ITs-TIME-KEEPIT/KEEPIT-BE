@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.keepit.notification.entity.NotificationType;
+import com.keepit.notification.service.NotificationService;
 import com.keepit.clothing.entity.Clothing;
 import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
@@ -46,13 +49,15 @@ class AdminReportServiceTest {
 
 	@Mock
 	private ReportRepository reportRepository;
+	@Mock
+	private NotificationService notificationService;
 
 	private AdminReportService adminReportService;
 
 	@BeforeEach
 	void setUp() {
 		Clock clock = Clock.fixed(NOW.atZone(SEOUL).toInstant(), SEOUL);
-		adminReportService = new AdminReportService(reportRepository, clock);
+		adminReportService = new AdminReportService(reportRepository, notificationService, clock);
 	}
 
 	@Test
@@ -123,6 +128,43 @@ class AdminReportServiceTest {
 				.isInstanceOf(ReportException.class)
 				.extracting("responseCode")
 				.isEqualTo(ReportErrorCode.REPORT_STATUS_NOT_CHANGEABLE);
+	}
+
+	/** 신고한 쪽도 상대도 결과를 알아야 하므로 양쪽에 알린다. */
+	@Test
+	void 종결하면_거래_양쪽에_알린다() {
+		Report report = 신고();
+		when(reportRepository.findByIdForUpdate(REPORT_ID)).thenReturn(Optional.of(report));
+
+		adminReportService.updateStatus(REPORT_ID, ReportStatus.RESOLVED, null);
+
+		Rental rental = report.getRental();
+		verify(notificationService).notifyRental(rental.getOwner(), rental,
+				NotificationType.ADMIN_STATUS_CHANGED);
+		verify(notificationService).notifyRental(rental.getBorrower(), rental,
+				NotificationType.ADMIN_STATUS_CHANGED);
+	}
+
+	/** 검토 중은 운영자가 보기 시작했다는 표시일 뿐이라 알릴 내용이 없다. */
+	@Test
+	void 검토_중으로만_옮기면_알리지_않는다() {
+		when(reportRepository.findByIdForUpdate(REPORT_ID)).thenReturn(Optional.of(신고()));
+
+		adminReportService.updateStatus(REPORT_ID, ReportStatus.REVIEWING, null);
+
+		verifyNoInteractions(notificationService);
+	}
+
+	@Test
+	void 전이가_거절되면_알리지_않는다() {
+		Report report = 신고();
+		report.moveTo(ReportStatus.RESOLVED, null, NOW);
+		when(reportRepository.findByIdForUpdate(REPORT_ID)).thenReturn(Optional.of(report));
+
+		assertThatThrownBy(() -> adminReportService.updateStatus(REPORT_ID, ReportStatus.RESOLVED, null))
+				.isInstanceOf(ReportException.class);
+
+		verifyNoInteractions(notificationService);
 	}
 
 	private Report 신고() {

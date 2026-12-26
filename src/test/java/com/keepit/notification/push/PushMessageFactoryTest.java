@@ -47,14 +47,17 @@ class PushMessageFactoryTest {
 	}
 
 	private static Stream<Arguments> rentalMessages() {
-		// 발송 대상 여섯 타입의 잠금 화면 문구를 계획서대로 대조한다.
+		// 발송 대상 일곱 타입의 잠금 화면 문구를 계획서대로 대조한다.
 		return Stream.of(
 				arguments(NotificationType.REQUEST_ARRIVED, "새로운 대여 신청이 도착했어요", "신청 내용을 확인하고 수락하거나 거절해 주세요."),
 				arguments(NotificationType.ACCEPTED, "대여 신청이 수락됐어요", "거래 상세에서 일정과 거래 방법을 확인해 주세요."),
 				arguments(NotificationType.REJECTED, "대여 신청이 거절됐어요", "거래 상세에서 거절 사유를 확인해 주세요."),
 				arguments(NotificationType.CANCELED, "대여 거래가 취소됐어요", "거래 상세에서 취소된 내용을 확인해 주세요."),
 				arguments(NotificationType.INVALIDATED, "대여 신청이 무효 처리됐어요", "이 신청으로는 거래를 진행할 수 없어요."),
-				arguments(NotificationType.EXPIRED, "대여 신청이 만료됐어요", "응답 기한이 지나 신청이 자동으로 종료됐어요."));
+				arguments(NotificationType.EXPIRED, "대여 신청이 만료됐어요", "응답 기한이 지나 신청이 자동으로 종료됐어요."),
+				// 신고 결과는 거래에 딸려 오므로 rentalId도 함께 실린다. 처리 메모는 담지 않는다.
+				arguments(NotificationType.ADMIN_STATUS_CHANGED, "신고 처리 결과가 나왔어요",
+						"거래 상세에서 결과를 확인해 주세요."));
 	}
 
 	private static Notification notification(NotificationType type, Rental rental) {
