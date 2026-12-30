@@ -27,6 +27,8 @@ public enum RentalErrorCode implements BaseResponseCode {
 	CHECKPOINT_PHOTO_PART_MISSING("RENTAL_400_13", HttpStatus.BAD_REQUEST, "전면·후면·라벨 사진이 모두 필요합니다."),
 	CHECKPOINT_IMAGE_UNUSABLE("RENTAL_400_14", HttpStatus.BAD_REQUEST, "사용할 수 없는 사진이 포함되어 있습니다."),
 	CANCEL_REASON_REQUIRED("RENTAL_400_15", HttpStatus.BAD_REQUEST, "취소 사유를 입력해 주세요."),
+	// 커서만 오고 탭이 없으면 어느 탭의 다음 묶음인지 알 수 없다. 첫 묶음을 또 주면 화면이 같은 자리를 맴돈다.
+	MY_RENTAL_ROLE_REQUIRED("RENTAL_400_16", HttpStatus.BAD_REQUEST, "다음 묶음을 받으려면 탭(role)도 함께 보내 주세요."),
 
 	RENTAL_ACCESS_DENIED("RENTAL_403_1", HttpStatus.FORBIDDEN, "이 대여 건에 대한 권한이 없습니다."),
 

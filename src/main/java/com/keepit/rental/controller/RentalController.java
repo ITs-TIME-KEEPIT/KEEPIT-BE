@@ -5,8 +5,8 @@ import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 import com.keepit.global.response.SuccessResponse;
 import com.keepit.global.swagger.ApiErrorCodes;
 import com.keepit.rental.dto.CheckpointPhotoUploadRequest;
-import com.keepit.rental.dto.MyRentalResponse;
 import com.keepit.rental.dto.MyRentalRole;
+import com.keepit.rental.dto.MyRentalTabsResponse;
 import com.keepit.rental.dto.ReceivedRentalRequestResponse;
 import com.keepit.rental.dto.RentalAcceptResult;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
@@ -32,6 +32,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -113,14 +115,43 @@ public class RentalController {
 	}
 
 	@Operation(summary = "내 거래 내역 (MYP-601)",
-			description = "role=BORROWER는 빌린 옷, OWNER는 빌려준 옷. 모든 상태를 최신 신청순으로 준다. "
-					+ "카드를 누르면 거래 상세(GET /rentals/{rentalId})로 들어간다.")
+			description = "탭 이름(BORROWER=빌린 옷, OWNER=빌려준 옷)을 키로 묶어 준다. "
+					+ "role 없이 부르면 두 탭의 첫 묶음을 한 번에 주고, role을 주면 그 탭만 준다. "
+					+ "다음 묶음은 그 탭의 role과 앞 응답의 nextCursor를 cursor로 함께 보낸다(무한 스크롤). "
+					+ "요청하지 않은 탭은 응답에서 빠지고, 탭마다 스크롤 위치가 달라 nextCursor·hasNext도 탭별로 내려간다. "
+					+ "모든 상태를 최신 신청순(거래 id 내림차순)으로 주고, 카드를 누르면 거래 상세(GET /rentals/{rentalId})로 들어간다.")
+	@ApiResponse(responseCode = "200", description = "내 거래 내역 조회 성공", useReturnTypeSchema = true,
+			content = @Content(mediaType = APPLICATION_JSON_VALUE,
+					examples = @ExampleObject(name = "SUCCESS_200", value = """
+							{
+							  "success": true,
+							  "timestamp": "2026-12-30 14:30:00",
+							  "code": "SUCCESS_200",
+							  "httpStatus": 200,
+							  "message": "호출에 성공했습니다.",
+							  "data": {
+							    "BORROWER": {"content": [], "nextCursor": 123, "hasNext": true},
+							    "OWNER": {"content": [], "nextCursor": null, "hasNext": false}
+							  }
+							}
+							""")))
+	// 커서는 탭마다 따로 움직여서 어느 탭의 다음 묶음인지 알아야 한다.
+	@ApiErrorCodes(rental = RentalErrorCode.MY_RENTAL_ROLE_REQUIRED, details =
+			@ApiErrorCodes.Detail(code = "RENTAL_400_16", summary = "탭 없는 커서",
+					description = "cursor를 보냈는데 role이 없는 경우다. 다음 묶음은 role과 cursor를 함께 보낸다."))
 	@GetMapping("/users/me/rentals")
-	public SuccessResponse<List<MyRentalResponse>> getMyRentals(
+	public SuccessResponse<MyRentalTabsResponse> getMyRentals(
 			@AuthenticationPrincipal Long userId,
-			@Parameter(description = "탭. BORROWER=빌린 옷(기본), OWNER=빌려준 옷", example = "BORROWER")
-			@RequestParam(defaultValue = "BORROWER") MyRentalRole role) {
-		return SuccessResponse.ok(myRentalService.getMyRentals(userId, role));
+			@Parameter(description = "탭. 생략하면 두 탭의 첫 묶음을 함께 준다", example = "BORROWER")
+			@RequestParam(required = false) MyRentalRole role,
+			@Parameter(description = "앞 응답의 nextCursor (마지막으로 받은 rentalId). 처음에는 생략하고, 보낼 때는 role도 함께 보낸다")
+			@RequestParam(required = false)
+			@Min(value = 1, message = "커서 값이 올바르지 않습니다.") Long cursor,
+			@Parameter(description = "한 탭에서 한 번에 받을 개수 (기본 20, 최대 50)")
+			@RequestParam(defaultValue = "" + MyRentalService.DEFAULT_PAGE_SIZE)
+			@Min(value = 1, message = "페이지 크기가 올바르지 않습니다.")
+			@Max(value = MyRentalService.MAX_PAGE_SIZE, message = "페이지 크기가 올바르지 않습니다.") int size) {
+		return SuccessResponse.ok(myRentalService.getMyRentals(userId, role, cursor, size));
 	}
 
 	@Operation(summary = "대여 신청 수락 (RENT-430, RENT-440)",
