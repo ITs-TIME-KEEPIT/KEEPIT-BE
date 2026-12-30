@@ -30,6 +30,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Slice;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
@@ -170,11 +171,30 @@ class RentalRepositoryTest {
 		em.flush();
 		em.clear();
 
-		List<Rental> result = rentalRepository.findAllBorrowedBy(borrower.getId());
+		List<Rental> result = rentalRepository.findBorrowedFirstPage(borrower.getId(), PageRequest.ofSize(20))
+				.getContent();
 
 		assertThat(result).extracting(Rental::getId).containsExactly(newer.getId(), older.getId());
 		assertThat(Hibernate.isInitialized(result.get(0).getClothing().getRegion())).isTrue();
 		assertThat(Hibernate.isInitialized(result.get(0).getOwner())).isTrue();
+	}
+
+	@Test
+	void 빌린_거래의_다음_묶음은_커서보다_id가_작은_것만_온다() {
+		Rental first = rental(dress, 20, 21, NOW);
+		Rental second = rental(othersClothing, 22, 23, NOW.plusHours(1));
+		Rental third = rental(jacket, 25, 26, NOW.plusHours(2));
+		em.flush();
+		em.clear();
+
+		Slice<Rental> page = rentalRepository.findBorrowedAfterCursor(borrower.getId(), third.getId(),
+				PageRequest.ofSize(1));
+
+		// 커서로 보낸 건은 빠지고, 묶음 크기보다 남은 게 많으면 다음 묶음이 있다고 알려준다.
+		assertThat(page.getContent()).extracting(Rental::getId).containsExactly(second.getId());
+		assertThat(page.hasNext()).isTrue();
+		assertThat(rentalRepository.findBorrowedAfterCursor(borrower.getId(), first.getId(), PageRequest.ofSize(1))
+				.hasNext()).isFalse();
 	}
 
 	@Test
@@ -186,12 +206,25 @@ class RentalRepositoryTest {
 		em.flush();
 		em.clear();
 
-		List<Rental> result = rentalRepository.findAllLentBy(owner.getId());
+		List<Rental> result = rentalRepository.findLentFirstPage(owner.getId(), PageRequest.ofSize(20)).getContent();
 
-		// requestedAt 내림차순, 같으면 id 내림차순
+		// id 내림차순이고, 신청 시각이 같은 두 건도 나중에 만든 쪽이 먼저 온다
 		assertThat(result).extracting(Rental::getId)
 				.containsExactly(sameTimeLater.getId(), newer.getId(), older.getId());
 		assertThat(Hibernate.isInitialized(result.get(0).getBorrower())).isTrue();
+	}
+
+	@Test
+	void 빌려준_거래의_다음_묶음도_커서를_따른다() {
+		Rental older = rental(dress, 20, 21, NOW);
+		Rental newer = rental(jacket, 22, 23, NOW.plusHours(1));
+		em.flush();
+		em.clear();
+
+		Slice<Rental> page = rentalRepository.findLentAfterCursor(owner.getId(), newer.getId(), PageRequest.ofSize(20));
+
+		assertThat(page.getContent()).extracting(Rental::getId).containsExactly(older.getId());
+		assertThat(page.hasNext()).isFalse();
 	}
 
 	@Test

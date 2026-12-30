@@ -160,4 +160,24 @@ class RentalApiDocsTest {
 						Matchers.containsInAnyOrder("HANDOVER", "RECEIVE", "RETURN")));
 	}
 
+	@Test
+	void 내_거래_내역은_탭_이름을_키로_내려주고_커서_파라미터가_보인다() throws Exception {
+		String operation = "$.paths['/api/v1/users/me/rentals'].get";
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				// 탭 이름이 그대로 응답 키라서 프론트가 키로 탭을 고른다
+				.andExpect(jsonPath("$.components.schemas.MyRentalTabsResponse.properties.BORROWER").exists())
+				.andExpect(jsonPath("$.components.schemas.MyRentalTabsResponse.properties.OWNER").exists())
+				// 묶음 모양은 알림·옷 목록과 같고, 카드 스키마는 이름이 겹치지 않는다
+				.andExpect(jsonPath("$.components.schemas.MyRentalListResponse.properties.content").exists())
+				.andExpect(jsonPath("$.components.schemas.MyRentalListResponse.properties.nextCursor").exists())
+				.andExpect(jsonPath("$.components.schemas.MyRentalListResponse.properties.hasNext").exists())
+				.andExpect(jsonPath("$.components.schemas.MyRentalResponse.properties.rentalId").exists())
+				.andExpect(jsonPath("$.components.schemas.SuccessResponseMyRentalTabsResponse").exists())
+				// 탭은 선택이고(생략하면 두 탭), 커서와 개수로 다음 묶음을 받는다
+				.andExpect(jsonPath(operation + ".parameters[?(@.name=='role')].required").value(false))
+				.andExpect(jsonPath(operation + ".parameters[?(@.name=='cursor')]").exists())
+				.andExpect(jsonPath(operation + ".parameters[?(@.name=='size')]").exists());
+	}
+
 }

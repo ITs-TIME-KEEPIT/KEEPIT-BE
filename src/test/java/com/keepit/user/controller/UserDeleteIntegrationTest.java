@@ -342,17 +342,20 @@ class UserDeleteIntegrationTest {
 
 		// 남은 회원이 해당 탭에서 보는 거래 상대는 탈퇴 전과 같은 회원 ID다.
 		String bearer = "Bearer " + members.login(Long.toString(KAKAO_ID + 1)).accessToken();
+		// 요청한 탭 이름이 응답의 키라서 그 탭의 묶음 안을 본다.
+		String card = "$.data." + viewerRole + ".content[0]";
 		ResultActions history = mvc.perform(get("/api/v1/users/me/rentals").param("role", viewerRole)
 						.header(HttpHeaders.AUTHORIZATION, bearer))
-				.andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
-				.andExpect(jsonPath("$.data[0].rentalId").value(rentalId.intValue()))
-				.andExpect(jsonPath("$.data[0].clothingId").value(clothingId.intValue()))
-				.andExpect(jsonPath("$.data[0].clothingTitle").value("셔츠"))
-				.andExpect(jsonPath("$.data[0].counterpartId").value(userId.intValue()));
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data." + viewerRole + ".content.length()").value(1))
+				.andExpect(jsonPath(card + ".rentalId").value(rentalId.intValue()))
+				.andExpect(jsonPath(card + ".clothingId").value(clothingId.intValue()))
+				.andExpect(jsonPath(card + ".clothingTitle").value("셔츠"))
+				.andExpect(jsonPath(card + ".counterpartId").value(userId.intValue()));
 		if (ownerLeaves) {
-			history.andExpect(jsonPath("$.data[0].thumbnailUrl").value("/local-images/" + thumbnailKey));
+			history.andExpect(jsonPath(card + ".thumbnailUrl").value("/local-images/" + thumbnailKey));
 		}
-		history.andExpect(jsonPath("$.data[0].counterpartNickname").value("탈퇴한 회원"));
+		history.andExpect(jsonPath(card + ".counterpartNickname").value("탈퇴한 회원"));
 	}
 
 	@ParameterizedTest(name = "탈퇴자 {0}")

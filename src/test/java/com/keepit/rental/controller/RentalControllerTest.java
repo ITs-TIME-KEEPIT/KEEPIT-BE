@@ -20,8 +20,10 @@ import com.keepit.clothing.entity.LaundryBy;
 import com.keepit.clothing.entity.LaundryMethod;
 import com.keepit.clothing.entity.PhotoPart;
 import com.keepit.rental.dto.CheckpointPhotoUploadRequest;
+import com.keepit.rental.dto.MyRentalListResponse;
 import com.keepit.rental.dto.MyRentalResponse;
 import com.keepit.rental.dto.MyRentalRole;
+import com.keepit.rental.dto.MyRentalTabsResponse;
 import com.keepit.rental.dto.RentalAvailabilityResponse;
 import com.keepit.rental.dto.RentalCheckpointResponse;
 import com.keepit.rental.dto.RentalDetailResponse;
@@ -44,6 +46,8 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -407,29 +411,59 @@ class RentalControllerTest {
 	}
 
 	@Test
-	void 내_거래_내역은_기본이_빌린_옷이다() throws Exception {
-		when(myRentalService.getMyRentals(BORROWER_ID, MyRentalRole.BORROWER)).thenReturn(List.of(
-				new MyRentalResponse(55L, RentalStatus.ACCEPTED, 10L, "하객룩 원피스", "https://img/front.jpg", "마포구",
-						LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 22), TradeMethod.DIRECT, OWNER_ID, "주인",
-						LocalDateTime.of(2026, 11, 18, 10, 0), LocalDateTime.of(2026, 11, 20, 10, 0))));
+	void 내_거래_내역은_탭을_지정하지_않으면_두_탭을_함께_준다() throws Exception {
+		MyRentalResponse card = new MyRentalResponse(55L, RentalStatus.ACCEPTED, 10L, "하객룩 원피스",
+				"https://img/front.jpg", "마포구", LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 22),
+				TradeMethod.DIRECT, OWNER_ID, "주인", LocalDateTime.of(2026, 11, 18, 10, 0),
+				LocalDateTime.of(2026, 11, 20, 10, 0));
+		when(myRentalService.getMyRentals(BORROWER_ID, null, null, 20)).thenReturn(new MyRentalTabsResponse(
+				new MyRentalListResponse(List.of(card), 55L, true),
+				new MyRentalListResponse(List.of(), null, false)));
 
 		mockMvc.perform(get("/api/v1/users/me/rentals"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data[0].rentalId").value(55))
-				.andExpect(jsonPath("$.data[0].regionName").value("마포구"))
-				.andExpect(jsonPath("$.data[0].counterpartNickname").value("주인"));
+				.andExpect(jsonPath("$.data.BORROWER.content[0].rentalId").value(55))
+				.andExpect(jsonPath("$.data.BORROWER.content[0].regionName").value("마포구"))
+				.andExpect(jsonPath("$.data.BORROWER.content[0].counterpartNickname").value("주인"))
+				.andExpect(jsonPath("$.data.BORROWER.nextCursor").value(55))
+				.andExpect(jsonPath("$.data.BORROWER.hasNext").value(true))
+				.andExpect(jsonPath("$.data.OWNER.hasNext").value(false));
 	}
 
 	@Test
-	void 빌려준_옷_탭은_로그인한_주인으로_조회한다() throws Exception {
+	void 빌려준_옷_탭은_로그인한_주인으로_조회하고_요청하지_않은_탭은_빠진다() throws Exception {
 		loginAs(OWNER_ID);
-		when(myRentalService.getMyRentals(OWNER_ID, MyRentalRole.OWNER)).thenReturn(List.of());
+		when(myRentalService.getMyRentals(OWNER_ID, MyRentalRole.OWNER, null, 20)).thenReturn(
+				MyRentalTabsResponse.of(MyRentalRole.OWNER, new MyRentalListResponse(List.of(), null, false)));
 
 		mockMvc.perform(get("/api/v1/users/me/rentals").param("role", "OWNER"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data").isEmpty());
+				.andExpect(jsonPath("$.data.OWNER.content").isEmpty())
+				.andExpect(jsonPath("$.data.BORROWER").doesNotExist());
 
-		verify(myRentalService).getMyRentals(OWNER_ID, MyRentalRole.OWNER);
+		verify(myRentalService).getMyRentals(OWNER_ID, MyRentalRole.OWNER, null, 20);
+	}
+
+	@Test
+	void 내_거래_내역은_커서와_개수를_그대로_넘긴다() throws Exception {
+		when(myRentalService.getMyRentals(BORROWER_ID, MyRentalRole.BORROWER, 123L, 5)).thenReturn(
+				MyRentalTabsResponse.of(MyRentalRole.BORROWER, new MyRentalListResponse(List.of(), null, false)));
+
+		mockMvc.perform(get("/api/v1/users/me/rentals")
+						.param("role", "BORROWER").param("cursor", "123").param("size", "5"))
+				.andExpect(status().isOk());
+
+		verify(myRentalService).getMyRentals(BORROWER_ID, MyRentalRole.BORROWER, 123L, 5);
+	}
+
+	@ParameterizedTest(name = "{0}={1}")
+	@CsvSource({"size, 0", "size, 51", "cursor, 0", "cursor, -1", "cursor, abc", "role, LENDER"})
+	void 내_거래_내역_파라미터가_범위를_벗어나면_서비스까지_가지_않는다(String name, String value) throws Exception {
+		mockMvc.perform(get("/api/v1/users/me/rentals").param(name, value))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("GLOBAL_400_3"));
+
+		verifyNoInteractions(myRentalService);
 	}
 
 	private static RentalDetailResponse detail() {
