@@ -1375,7 +1375,7 @@ class KakaoFlowIntegrationTest {
 			mvc.perform(get("/api/v1/users/me/clothes").header(HttpHeaders.AUTHORIZATION, bearer))
 					.andExpect(status().isOk()).andExpect(jsonPath("$.data.content").isEmpty());
 			mvc.perform(get("/api/v1/users/me/rentals").param("role", "OWNER").header(HttpHeaders.AUTHORIZATION, bearer))
-					.andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+					.andExpect(status().isOk()).andExpect(jsonPath("$.data.OWNER.content").isEmpty());
 			mvc.perform(get("/api/v1/rentals/{id}", rental.getId()).header(HttpHeaders.AUTHORIZATION, bearer))
 					.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("RENTAL_403_1"));
 

@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -75,8 +76,11 @@ public interface RentalRepository extends JpaRepository<Rental, Long> {
 			@Param("status") RentalStatus status);
 
 	/**
-	 * 내가 빌린 거래 전체 (MYP-601 "빌린 옷" 탭). 최신 신청순.
+	 * 내가 빌린 거래 한 묶음 (MYP-601 "빌린 옷" 탭). 거래 id 내림차순으로 Pageable 크기만큼 준다.
 	 * 카드에 쓰는 옷·지역·상대(옷 주인)를 한 번에 가져와 건마다 추가 쿼리가 나가지 않게 한다.
+	 *
+	 * <p>id 내림차순은 최신 신청순과 같은 순서다. 신청 시각은 신청을 만들 때 박히고 id는 그 뒤에
+	 * 자동으로 올라가서 두 순서가 어긋나지 않는다. 커서를 거래 id 하나로 둘 수 있는 것도 그래서다.
 	 */
 	@Query("""
 			select r from Rental r
@@ -84,20 +88,46 @@ public interface RentalRepository extends JpaRepository<Rental, Long> {
 			join fetch c.region
 			join fetch r.owner
 			where r.borrower.id = :borrowerId
-			order by r.requestedAt desc, r.id desc
+			order by r.id desc
 			""")
-	List<Rental> findAllBorrowedBy(@Param("borrowerId") Long borrowerId);
+	Slice<Rental> findBorrowedFirstPage(@Param("borrowerId") Long borrowerId, Pageable pageable);
 
-	/** 내가 빌려준 거래 전체 (MYP-601 "빌려준 옷" 탭). 최신 신청순. 상대는 대여자. */
+	/** 빌린 옷 탭의 다음 묶음. 앞 묶음의 마지막 거래보다 id가 작은 것만 읽어 같은 건을 두 번 주지 않는다. */
+	@Query("""
+			select r from Rental r
+			join fetch r.clothing c
+			join fetch c.region
+			join fetch r.owner
+			where r.borrower.id = :borrowerId
+			  and r.id < :cursor
+			order by r.id desc
+			""")
+	Slice<Rental> findBorrowedAfterCursor(@Param("borrowerId") Long borrowerId, @Param("cursor") Long cursor,
+			Pageable pageable);
+
+	/** 내가 빌려준 거래 한 묶음 (MYP-601 "빌려준 옷" 탭). 상대는 대여자이고, 나머지는 빌린 옷 탭과 같다. */
 	@Query("""
 			select r from Rental r
 			join fetch r.clothing c
 			join fetch c.region
 			join fetch r.borrower
 			where r.owner.id = :ownerId
-			order by r.requestedAt desc, r.id desc
+			order by r.id desc
 			""")
-	List<Rental> findAllLentBy(@Param("ownerId") Long ownerId);
+	Slice<Rental> findLentFirstPage(@Param("ownerId") Long ownerId, Pageable pageable);
+
+	/** 빌려준 옷 탭의 다음 묶음. */
+	@Query("""
+			select r from Rental r
+			join fetch r.clothing c
+			join fetch c.region
+			join fetch r.borrower
+			where r.owner.id = :ownerId
+			  and r.id < :cursor
+			order by r.id desc
+			""")
+	Slice<Rental> findLentAfterCursor(@Param("ownerId") Long ownerId, @Param("cursor") Long cursor,
+			Pageable pageable);
 
 	/**
 	 * 응답 기한이 지난 신청의 id (RENT-440 자동 만료 배치). 기한이 오래 지난 것부터 묶음 단위로 가져온다.
